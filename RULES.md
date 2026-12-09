@@ -1,0 +1,73 @@
+# Rami Tunisien – Rules (Rayen's family version)
+
+## 1. Players & cards
+- 2 to 4 players (usually 4).
+- 2 standard decks (52 cards each, suits ♥ ♦ ♣ ♠) + 4 jokers = 108 cards.
+- Card values: 2–10 = face value · J, Q, K = 10 · Ace = 1 or 10 (see 5) · Joker = value of the card it replaces.
+
+## 2. Setup
+- The dealer shuffles and deals: the dealer gets 15 cards, every other player gets 14.
+- The remaining cards form the face-down stock (draw pile). The discard pile starts empty.
+- Freesh (optional): after the deal, before any play, a player may ask for a reshuffle
+  if they have 4 identical pairs, or 3 identical pairs + 1 joker.
+  (Identical pair = same value and same suit, e.g. 7♥ + 7♥. 2 pairs + 2 jokers is NOT enough.)
+
+## 3. A turn
+- The dealer's first turn: discard 1 card only (no draw).
+- Every other turn: draw 1 card, then (optionally) meld / add cards, then discard 1 card.
+- Draw from: the stock, OR the top card of the discard pile:
+  - before opening: only if that card lets you open this turn (optional, never forced);
+  - after opening: anytime.
+- After discarding, a player always holds 14 cards (+ their melds on the table), until the end of the round.
+- Jokers can never be discarded.
+- Plus rule: a player may not discard a card that could be added to a meld already on the table.
+
+## 4. Melds
+- Run (suite): 3+ cards of the same suit in order (e.g. 7♥ 8♥ 9♥ 10♥). Can be long.
+- Set (groupe): 3+ cards of the same value, each suit at most once (e.g. 7♥ 7♦ 7♣).
+  No duplicates (7♥ 7♦ 7♥ is not allowed). A set can be extended with jokers (7♥ 7♦ 7♣ 7♠ 🃏).
+- Jokers in melds:
+  - a joker is worth the value of the card it replaces (5♥ 6♥ 🃏 = 5 + 6 + 7 = 18);
+  - a meld needs at least 1 real card;
+  - up to 4 jokers in one meld, but at most 2 jokers next to each other in a run.
+- Completed meld (a run from A to A, or a set that cannot grow): goes to the discard pile, under the top card.
+
+## 5. The Ace
+- In a run at the start: A 2 3 → Ace = 1.
+- In a run at the end: Q K A → Ace = 10. The Ace is the last possible card: K A 2 is NOT allowed.
+- In a set: each Ace = 10 (A A A = 30).
+- Left in hand at the end of a round: 10.
+
+## 6. Opening (first time putting melds down)
+- The first player to open needs melds worth at least 71 points in total.
+- Every later opening must beat the latest opening on the table by at least 1 point
+  (latest opening = 85 → you need 86+).
+- When opening, a player puts down only the melds they choose; the rest stays in hand.
+
+## 7. After opening
+- A player who has opened may, on each turn:
+  - put down new melds (any value),
+  - add cards to any meld on the table (their own or other players'),
+  - take a joker back from a meld by replacing it with the real card it represents.
+- Taking a joker back is also allowed in the same turn a player opens.
+
+## 8. End of a round
+- The round ends when a player discards their last card. This last card is placed face down.
+- If the stock runs out: shuffle the discard pile (except its top card) to make a new stock.
+
+## 9. Scoring
+- Everyone starts at 0. Lower is better.
+- Round winner: −10.
+- A player who never opened in the round: +100.
+- Other players: + the value of the cards left in hand (J/Q/K/A/joker = 10, numbers = face value).
+
+## 10. End of the game
+- A player who reaches 701 points or more is eliminated.
+- The game ends when 2 players are eliminated:
+  4 players → the 2 remaining players both win · 3 players → the last remaining player wins.
+- With 2 players: the first to reach 701 is eliminated, and the other player wins.
+
+## Open questions (to check with my father)
+- Turn order: clockwise? Who deals the next round?
+- Can a player discard a card taken from the discard pile in the same turn?
+- Can a player go out (win) in the same turn they open?
