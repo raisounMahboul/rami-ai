@@ -79,6 +79,39 @@ largely the cost of starting processes inside the timing.
 
 **From the start of the day: 748 → 26,534 moves/s (about 35×) on the same games (same trace).**
 
+## Player strength (evaluation harness)
+`python -m rami.evaluate --rounds 1000 --workers 12`: test seeds 1..1000, fixed seats, dealer rotates.
+Score = average round score, lower is better, ± 95% confidence interval.
+
+### 2026-12-10: 4 random players (sanity check: equal players must score the same)
+| Seat | Player | Avg score | Win | Never opened |
+|---|---|---|---|---|
+| 0 | random | 46.3 ± 3.0 | 23.8% | 43.1% |
+| 1 | random | 46.7 ± 3.1 | 25.6% | 44.0% |
+| 2 | random | 47.4 ± 3.0 | 23.7% | 44.4% |
+| 3 | random | 47.1 ± 3.1 | 26.9% | 45.1% |
+
+975 rounds scored, 25 cut off after 3000 moves. Each seat dealt 250 times. Time: 23.7 s with 12 workers.
+All four intervals overlap: no seat advantage is visible, which is what a fair ruler must show.
+
+### 2026-12-10: heuristic vs 3 random players
+| Seat | Player | Avg score | Win | Never opened |
+|---|---|---|---|---|
+| 0 | heuristic | **4.7 ± 2.2** | 79.4% | 12.1% |
+| 1 | random | 68.7 ± 2.6 | 6.6% | 62.2% |
+| 2 | random | 69.0 ± 2.6 | 6.5% | 62.5% |
+| 3 | random | 66.4 ± 2.7 | 7.6% | 60.3% |
+
+990 rounds scored, 10 cut off. Time: 12.1 s with 12 workers. The heuristic is far better: the
+intervals are nowhere near each other.
+
+### 2026-12-10: 4 heuristic players (sanity check)
+Scores 47.1, 49.2, 49.4, 47.4 (each ± 3.1); wins 23-27%. Overlapping again: no seat advantage.
+999 rounds scored, 1 cut off.
+
+**The bar for the trained AI:** in the seat of one heuristic, against 3 heuristics, score clearly
+below ~48 (outside the ± margins).
+
 ## What did NOT help
 - 8 → 12 workers: +4% in the first run, -12% in the second.
 - Running only on the performance cores: -34% at 8 workers.

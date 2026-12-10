@@ -68,6 +68,8 @@
 - The game ends when 2 players are eliminated:
   4 players → the 2 remaining players both win · 3 players → the last remaining player wins.
 - With 2 players: the first to reach 701 is eliminated, and the other player wins.
+- Seats: players keep the same seats for the whole game. The dealer changes every round,
+  passing to the player on the dealer's right. Seats are only reshuffled (randomly) for a new game.
 
 ## 11. Going out on the opening turn
 - A player may go out (discard their last card) in the same turn they open.
@@ -76,6 +78,3 @@
 - Before opening, a player may take the top discard card if it lets them go out this way.
 - Nobody may go out during their first turn of the round (the first lap around the table).
 - A player may discard the card they just took from the discard pile.
-
-## Open questions (to check with my father)
-- Who deals the next round?
