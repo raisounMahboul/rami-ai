@@ -8,19 +8,21 @@
 ## 2. Setup
 - The dealer shuffles and deals: the dealer gets 15 cards, every other player gets 14.
 - The remaining cards form the face-down stock (draw pile). The discard pile starts empty.
-- Freesh (optional): after the deal, before any play, a player may ask for a reshuffle
-  if they have 4 identical pairs, or 3 identical pairs + 1 joker.
-  (Identical pair = same value and same suit, e.g. 7♥ + 7♥. 2 pairs + 2 jokers is NOT enough.)
+- There is no reshuffle after the deal ("Freesh" is not played in this family version).
 
 ## 3. A turn
+- Turn order: left to right, starting with the dealer.
 - The dealer's first turn: discard 1 card only (no draw).
 - Every other turn: draw 1 card, then (optionally) meld / add cards, then discard 1 card.
 - Draw from: the stock, OR the top card of the discard pile:
-  - before opening: only if that card lets you open this turn (optional, never forced);
+  - before opening: only if you can open this turn with that card in hand (optional, never forced;
+    the card does not have to be part of the opening melds);
   - after opening: anytime.
 - After discarding, a player always holds 14 cards (+ their melds on the table), until the end of the round.
-- Jokers can never be discarded.
+- Jokers can never be discarded, except as the last card when going out.
 - Plus rule: a player may not discard a card that could be added to a meld already on the table.
+  Exception: the last card, when the player goes out, may always be discarded (even a joker, even if it could be added).
+  If every card in hand could be added: the player must add cards to the table until they go out.
 
 ## 4. Melds
 - Run (suite): 3+ cards of the same suit in order (e.g. 7♥ 8♥ 9♥ 10♥). Can be long.
@@ -67,7 +69,13 @@
   4 players → the 2 remaining players both win · 3 players → the last remaining player wins.
 - With 2 players: the first to reach 701 is eliminated, and the other player wins.
 
+## 11. Going out on the opening turn
+- A player may go out (discard their last card) in the same turn they open.
+- Going out with the whole hand: after drawing (15 cards), a player who melds 14 cards and discards
+  the last one wins the round, even if the melds are worth less than 71 (or less than the latest opening).
+- Before opening, a player may take the top discard card if it lets them go out this way.
+- Nobody may go out during their first turn of the round (the first lap around the table).
+- A player may discard the card they just took from the discard pile.
+
 ## Open questions (to check with my father)
-- Turn order: clockwise? Who deals the next round?
-- Can a player discard a card taken from the discard pile in the same turn?
-- Can a player go out (win) in the same turn they open?
+- Who deals the next round?

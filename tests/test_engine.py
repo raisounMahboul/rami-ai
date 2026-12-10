@@ -1,0 +1,292 @@
+import random
+
+import pytest
+
+from rami.cards import Card, parse
+from rami.engine import (DRAW, OVER, PLAY, AddToMeld, Discard, DrawDiscard, DrawStock, GameState,
+                         IllegalMove, Open, PutMeld, TableMeld, TakeJoker)
+
+
+def play_random(state: GameState, moves: int, seed: int) -> None:
+    """Play random legal moves (draws and discards only, for now)."""
+    rng = random.Random(seed)
+    for _ in range(moves):
+        legal = state.legal_moves()
+        if not legal:
+            break
+        state.apply(rng.choice(legal))
+
+
+def after_dealer_discard(num_players: int = 2, seed: int = 1) -> GameState:
+    """A game where the dealer (player 0) has done their discard-only first turn."""
+    state = GameState(num_players, seed=seed)
+    state.apply(state.legal_moves()[0])
+    assert state.current == 1 and state.phase == DRAW
+    return state
+
+
+def skip_to_second_lap(state: GameState) -> None:
+    """Everyone draws and discards until the first lap is over."""
+    while state.turn_number < state.num_players:
+        state.apply(DrawStock())
+        state.apply(next(m for m in state.legal_moves() if isinstance(m, Discard)))
+
+
+# ---------- deal ----------
+
+@pytest.mark.parametrize("players", [2, 3, 4])
+def test_deal(players):
+    state = GameState(players, seed=0)
+    sizes = [len(h) for h in state.hands]
+    assert sizes[0] == 15 and all(s == 14 for s in sizes[1:])
+    assert len(state.stock) == 108 - 15 - 14 * (players - 1)
+    assert state.discard_pile == []
+
+
+def test_dealer_first_turn_is_discard_only():
+    state = GameState(4, seed=0)
+    assert state.phase == PLAY
+    assert all(isinstance(m, Discard) for m in state.legal_moves())
+    with pytest.raises(IllegalMove):
+        state.apply(DrawStock())
+
+
+# ---------- determinism ----------
+
+def test_same_seed_same_game():
+    a, b = GameState(4, seed=42), GameState(4, seed=42)
+    play_random(a, 300, seed=7)
+    play_random(b, 300, seed=7)
+    assert a.hands == b.hands and a.stock == b.stock and a.discard_pile == b.discard_pile
+
+
+def test_different_seed_different_deal():
+    assert GameState(4, seed=1).hands != GameState(4, seed=2).hands
+
+
+# ---------- illegal moves ----------
+
+def test_illegal_moves_are_rejected():
+    state = GameState(2, seed=3)
+    joker = Card(0, None, 0)
+    state.hands[0][0] = joker                         # make sure the dealer holds a joker
+    not_in_hand = next(c for c in state.stock if not c.is_joker)
+    for move in (Discard(joker), Discard(not_in_hand), DrawStock(), PutMeld(tuple(state.hands[0][:3]))):
+        with pytest.raises(IllegalMove):
+            state.apply(move)
+    state.apply(state.legal_moves()[0])               # now player 1 must draw
+    with pytest.raises(IllegalMove):
+        state.apply(Discard(state.hands[1][0]))
+
+
+def test_invalid_meld_is_rejected():
+    state = after_dealer_discard()
+    skip_to_second_lap(state)
+    state.hands[state.current][:3] = parse("7H 9H 8H")   # wrong order
+    state.opened[state.current] = True
+    state.apply(DrawStock())
+    with pytest.raises(IllegalMove, match="not a valid"):
+        state.apply(PutMeld(tuple(state.hands[state.current][:3])))
+
+
+def test_plus_rule():
+    state = after_dealer_discard()
+    state.table.append(TableMeld(99, 0, "run", parse("5H 6H 7H")))
+    eight = Card(8, "H", 1)
+    state.hands[1][0] = eight
+    state.apply(DrawStock())
+    assert "plus rule" in state.why_illegal(Discard(eight))
+
+
+# ---------- card count ----------
+
+@pytest.mark.parametrize("seed", range(5))
+def test_always_108_cards(seed):
+    state, rng = GameState(4, seed=seed), random.Random(seed)
+    for _ in range(400):
+        assert state.card_count() == 108
+        legal = state.legal_moves()
+        if not legal:
+            break
+        state.apply(rng.choice(legal))
+    assert state.card_count() == 108
+
+
+# ---------- hidden information ----------
+
+def test_observe_never_shows_other_hands():
+    state = GameState(4, seed=5)
+    play_random(state, 50, seed=5)
+    for p in range(4):
+        obs = state.observe(p)
+        assert list(obs.hand) == state.hands[p]
+        visible = set(obs.hand) | {obs.discard_top} | {c for m in obs.table for c in m[3]}
+        others = {c for q in range(4) if q != p for c in state.hands[q]}
+        assert not visible & others
+        assert not hasattr(obs, "stock") and not hasattr(obs, "hands")
+
+
+# ---------- going out (RULES.md section 11) ----------
+
+def test_no_going_out_on_the_first_lap():
+    state = after_dealer_discard()                    # player 1, still on the first lap
+    state.hands[1] = parse("5H 6H 7H 8H")
+    state.stock.append(Card(9, "C", 1))
+    state.apply(DrawStock())
+    assert state.legal_moves() and not any(isinstance(m, Open) for m in state.legal_moves())
+    with pytest.raises(IllegalMove, match="first turn"):
+        state.apply(Open((tuple(parse("5H 6H 7H 8H")),)))
+
+
+def test_going_out_with_the_whole_hand_needs_no_71():
+    state = after_dealer_discard()
+    skip_to_second_lap(state)
+    p = state.current
+    state.hands[p] = parse("5H 6H 7H 8H")             # worth 26, far below 71
+    state.stock.append(Card(9, "C", 1))
+    state.apply(DrawStock())
+    going_out = Open((tuple(parse("5H 6H 7H 8H")),))
+    assert going_out in state.legal_moves()
+    state.apply(going_out)
+    state.apply(Discard(Card(9, "C", 1)))
+    assert state.phase == OVER and state.winner == p
+    assert state.latest_opening is None               # going out below 71 is not an opening value
+
+
+def test_round_scores():
+    state = after_dealer_discard()
+    skip_to_second_lap(state)
+    p, other = state.current, 1 - state.current
+    state.hands[p] = parse("5H 6H 7H 8H")
+    state.stock.append(Card(9, "C", 1))
+    state.apply(DrawStock())
+    state.apply(Open((tuple(parse("5H 6H 7H 8H")),)))
+    state.apply(Discard(Card(9, "C", 1)))
+    assert state.round_scores()[p] == -10
+    assert state.round_scores()[other] == 100         # never opened
+    state.opened[other] = True
+    state.hands[other] = parse("AH KD 7C JK 2S")      # 10 + 10 + 7 + 10 + 2
+    assert state.round_scores()[other] == 39
+
+
+def test_no_scores_before_the_round_ends():
+    with pytest.raises(ValueError):
+        GameState(2, seed=0).round_scores()
+
+
+def test_last_card_can_be_a_joker_or_a_plus_card():
+    state = after_dealer_discard()
+    skip_to_second_lap(state)
+    p = state.current
+    state.opened[p] = True
+    state.table.append(TableMeld(99, 1 - p, "run", parse("5H 6H 7H")))
+    state.hands[p] = parse("JK")
+    state.stock.append(Card(8, "H", 1))               # fits the run: the plus rule would block it
+    state.apply(DrawStock())
+    assert "plus rule" in state.why_illegal(Discard(Card(8, "H", 1)))
+    assert "jokers can never" in state.why_illegal(Discard(parse("JK")[0]))
+    state.apply(AddToMeld(99, Card(8, "H", 1)))       # now the joker is the last card
+    state.apply(Discard(parse("JK")[0]))
+    assert state.phase == OVER and state.winner == p
+
+
+def test_plus_rule_forces_you_to_add_until_you_go_out():
+    state = after_dealer_discard()
+    skip_to_second_lap(state)
+    p = state.current
+    state.opened[p] = True
+    state.table.append(TableMeld(98, 1 - p, "run", parse("5H 6H 7H")))
+    state.table.append(TableMeld(99, 1 - p, "set", parse("9C 9D 9S")))
+    state.hands[p] = parse("8H 4H")
+    state.stock.append(Card(9, "H", 1))
+    state.apply(DrawStock())
+    assert not any(isinstance(m, Discard) for m in state.legal_moves())   # every card is blocked
+    assert any(isinstance(m, AddToMeld) for m in state.legal_moves())
+
+
+def test_opening_below_71_is_illegal():
+    state = after_dealer_discard()
+    skip_to_second_lap(state)
+    p = state.current
+    state.hands[p] = parse("5H 6H 7H 2C 3D")
+    state.apply(DrawStock())
+    assert "need 71" in state.why_illegal(Open((tuple(parse("5H 6H 7H")),)))
+    assert not any(isinstance(m, Open) for m in state.legal_moves())
+
+
+def test_single_melds_only_after_opening():
+    state = after_dealer_discard()
+    skip_to_second_lap(state)
+    p = state.current
+    state.hands[p] = parse("5H 6H 7H 2C 3D")
+    state.apply(DrawStock())
+    assert "before opening" in state.why_illegal(PutMeld(tuple(parse("5H 6H 7H"))))
+
+
+# ---------- discard pile before opening ----------
+
+def test_cannot_take_the_discard_if_it_does_not_let_you_open():
+    state = after_dealer_discard()
+    state.hands[1] = parse("2C 4D 6H 8S 10C QD 3H 5S 7C 9D JH KS AH 2D")   # nothing to meld
+    state.discard_pile = [Card(9, "C")]
+    assert DrawDiscard() not in state.legal_moves()
+    assert "only if it lets you open" in state.why_illegal(DrawDiscard())
+
+
+def test_taking_the_discard_means_you_must_open():
+    state = after_dealer_discard()
+    state.hands[1] = parse("KH KD KC QH QD QC 9S 9D 2C 4D")
+    state.discard_pile = [Card(9, "H")]
+    assert DrawDiscard() in state.legal_moves()
+    state.apply(DrawDiscard())
+    assert "must open" in state.why_illegal(Discard(parse("2C")[0]))
+
+
+def test_taking_the_discard_to_open():
+    state = after_dealer_discard()
+    state.hands[1] = parse("KH KD KC QH QD QC 9S 9D 2C 4D")
+    state.discard_pile = [Card(9, "H")]
+    state.apply(DrawDiscard())
+    opening = Open(tuple(tuple(parse(m)) for m in ("KH KD KC", "QH QD QC", "9S 9D 9H")))  # 30 + 30 + 27
+    same_cards = {frozenset(map(frozenset, opening.melds))}
+    assert same_cards <= {frozenset(map(frozenset, m.melds)) for m in state.legal_moves() if isinstance(m, Open)}
+    state.apply(opening)
+    state.apply(Discard(parse("2C")[0]))
+    assert state.opened[1] and state.latest_opening == 87
+
+
+def test_legal_moves_list_melds_adds_and_joker_takes():
+    state = after_dealer_discard()
+    skip_to_second_lap(state)
+    p = state.current
+    state.opened[p] = True
+    state.table.append(TableMeld(99, 1 - p, "run", parse("5H JK 7H")))
+    state.hands[p] = parse("10S JS QS 8H 6H 2C")
+    state.apply(DrawStock())
+    moves = state.legal_moves()
+    assert PutMeld(tuple(parse("10S JS QS"))) in moves
+    assert AddToMeld(99, parse("8H")[0], at_start=False) in moves
+    assert TakeJoker(99, 1, parse("6H")[0]) in moves
+    assert all(state.is_legal(m) for m in moves)
+
+
+def test_adding_needs_an_opening():
+    state = after_dealer_discard()
+    state.table.append(TableMeld(99, 0, "run", parse("5H 6H 7H")))
+    state.hands[1][0] = Card(8, "H", 1)
+    state.apply(DrawStock())
+    assert "before opening" in state.why_illegal(AddToMeld(99, Card(8, "H", 1)))
+
+
+# ---------- no dead ends ----------
+
+@pytest.mark.parametrize("seed", range(10))
+def test_random_play_never_gets_stuck(seed):
+    state, rng = GameState(4, seed=seed), random.Random(seed)
+    for _ in range(3000):
+        if state.phase == OVER:
+            break
+        legal = state.legal_moves()
+        assert legal, "no legal move: dead end"
+        state.apply(rng.choice(legal))
+    assert state.card_count() == 108

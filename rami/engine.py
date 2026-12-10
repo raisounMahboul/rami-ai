@@ -1,0 +1,502 @@
+"""Game state and legal moves for one round of Rami. Rules: RULES.md. Design: DECISIONS.md.
+
+A turn is split into small steps (DECISIONS.md: "How a turn is split into actions" = B):
+    DRAW  ->  before opening: at most one Open (all opening melds at once)
+              after opening:  any number of PutMeld / AddToMeld / TakeJoker
+          ->  Discard (ends the turn)
+
+GameState holds everything, including hidden cards. Agents must only ever get
+`state.observe(player)` (DECISIONS.md: "Hiding opponents' hands" = A).
+"""
+
+from __future__ import annotations
+
+import random
+from collections import Counter
+from dataclasses import dataclass
+
+from .cards import JOKER, SUITS, Card, hand_value, make_deck
+from .meldgen import MeldSearch, all_melds, kind
+from .melds import OPENING_MINIMUM, check_meld, check_run, check_set
+
+DEALER_CARDS = 15
+PLAYER_CARDS = 14
+MAX_JOKERS_PER_MELD = 4
+
+# Phases of a turn
+DRAW = "draw"      # the player must draw
+PLAY = "play"      # meld / add / take a joker, then discard
+OVER = "over"      # the round has ended
+
+
+# ---------- moves ----------
+
+@dataclass(frozen=True)
+class DrawStock:
+    """Take the top card of the face-down stock."""
+
+
+@dataclass(frozen=True)
+class DrawDiscard:
+    """Take the top card of the discard pile."""
+
+
+@dataclass(frozen=True)
+class Open:
+    """Open: put down all the opening melds at once (DECISIONS.md: "Stopping dead ends" = B).
+
+    Worth at least 71 (or the latest opening + 1), or melds the whole hand but one card (going out).
+    """
+    melds: tuple        # tuple of melds, each a tuple of Cards in table order
+
+
+@dataclass(frozen=True)
+class PutMeld:
+    """After opening: put a new meld on the table. Cards in table order (see DECISIONS.md)."""
+    cards: tuple
+
+
+@dataclass(frozen=True)
+class AddToMeld:
+    """Add one card to a meld on the table: at the start or the end of a run, at the end of a set."""
+    meld_id: int
+    card: Card
+    at_start: bool = False
+
+
+@dataclass(frozen=True)
+class TakeJoker:
+    """Replace the joker at `index` of a table meld with `card` from the hand; the joker goes to the hand."""
+    meld_id: int
+    index: int
+    card: Card
+
+
+@dataclass(frozen=True)
+class Discard:
+    """Discard one card. Ends the turn; discarding the last card ends the round."""
+    card: Card
+
+
+class IllegalMove(Exception):
+    pass
+
+
+@dataclass
+class TableMeld:
+    id: int
+    owner: int
+    kind: str           # "run" or "set"
+    cards: list
+
+
+@dataclass(frozen=True)
+class Observation:
+    """What one player is allowed to see. Never contains other players' cards or the stock order."""
+    player: int
+    hand: tuple
+    hand_sizes: tuple
+    discard_top: Card | None
+    discard_size: int
+    stock_size: int
+    table: tuple            # (meld_id, owner, kind, cards) for every meld on the table
+    opened: tuple
+    latest_opening: int | None
+    current_player: int
+    phase: str
+    first_lap: bool
+
+
+# ---------- the game ----------
+
+class GameState:
+    def __init__(self, num_players: int = 4, seed: int | None = None, dealer: int = 0):
+        if not 2 <= num_players <= 4:
+            raise ValueError("Rami is played by 2 to 4 players")
+        self.num_players = num_players
+        self.rng = random.Random(seed)
+
+        deck = make_deck()
+        self.rng.shuffle(deck)
+        self.hands: list[list[Card]] = []
+        for p in range(num_players):
+            n = DEALER_CARDS if p == dealer else PLAYER_CARDS
+            self.hands.append([deck.pop() for _ in range(n)])
+        self.stock: list[Card] = deck            # top of the stock = last element
+        self.discard_pile: list[Card] = []       # top of the pile = last element
+        self.table: list[TableMeld] = []
+        self._next_meld_id = 0
+
+        self.opened = [False] * num_players
+        self.latest_opening: int | None = None
+        self.dealer = dealer
+        self.current = dealer
+        self.turn_number = 0                     # counts turns since the deal; first lap = 0 .. players-1
+        self.winner: int | None = None
+        self._lets_open_cache = (None, False)
+        self._addable_cache = (None, {})
+
+        # The dealer's first turn: discard only, no draw, no melds.
+        self.phase = PLAY
+        self.discard_only = True
+        self._reset_turn_memory()
+
+    # ----- public API -----
+
+    def legal_moves(self) -> list:
+        """Every legal move right now (DECISIONS.md: every valid meld is listed).
+
+        Before opening: every Open (every combination of melds that opens or goes out).
+        After opening: every PutMeld, AddToMeld and TakeJoker.
+        The two physical copies of a card (the two 7♥) give the same move, so each is listed once.
+        """
+        if self.phase == OVER:
+            return []
+        if self.phase == DRAW:
+            return [m for m in (DrawStock(), DrawDiscard()) if self.is_legal(m)]
+
+        hand = self.hands[self.current]
+        distinct = list({kind(c): c for c in hand}.values())
+        moves = []
+        if not self.discard_only and not self.opened[self.current]:
+            search = MeldSearch(hand)
+            moves += [Open(o) for o in search.openings(self._needed(), self._first_lap())]
+        elif not self.discard_only:
+            moves += [PutMeld(m) for m in all_melds(hand) if self.is_legal(PutMeld(m))]
+            for meld in self.table:
+                for card in distinct:
+                    for at_start in ((True, False) if meld.kind == "run" else (False,)):
+                        move = AddToMeld(meld.id, card, at_start)
+                        if self.is_legal(move):
+                            moves.append(move)
+                    for index, on_table in enumerate(meld.cards):
+                        if on_table.is_joker:
+                            move = TakeJoker(meld.id, index, card)
+                            if self.is_legal(move):
+                                moves.append(move)
+        moves += [Discard(c) for c in distinct if self.is_legal(Discard(c))]
+        return moves
+
+    def is_legal(self, move) -> bool:
+        return self.why_illegal(move) is None
+
+    def why_illegal(self, move) -> str | None:
+        """None if the move is legal, otherwise a short reason (useful in tests and in the web app)."""
+        if self.phase == OVER:
+            return "the round is over"
+        if isinstance(move, (DrawStock, DrawDiscard)):
+            return self._why_illegal_draw(move)
+        if self.phase != PLAY:
+            return "you must draw first"
+        if isinstance(move, Discard):
+            return self._why_illegal_discard(move.card)
+        if self.discard_only:
+            return "the dealer's first turn is discard only"
+        if isinstance(move, Open):
+            return self._why_illegal_open(move)
+        if isinstance(move, (PutMeld, AddToMeld, TakeJoker)) and not self.opened[self.current]:
+            return "before opening, put all your opening melds down together (Open)"
+        if isinstance(move, PutMeld):
+            return self._why_illegal_put(move)
+        if isinstance(move, AddToMeld):
+            return self._why_illegal_add(move)
+        if isinstance(move, TakeJoker):
+            return self._why_illegal_take_joker(move)
+        return f"unknown move {move!r}"
+
+    def apply(self, move) -> None:
+        problem = self.why_illegal(move)
+        if problem:
+            raise IllegalMove(f"{move}: {problem}")
+        hand = self.hands[self.current]
+
+        if isinstance(move, DrawStock):
+            if not self.stock:
+                self._reshuffle()
+            hand.append(self.stock.pop())
+            self.phase = PLAY
+        elif isinstance(move, DrawDiscard):
+            hand.append(self.discard_pile.pop())
+            self.took_discard = True
+            self.phase = PLAY
+        elif isinstance(move, Open):
+            total = sum(self._put_down(list(cards)) for cards in move.melds)
+            self.opened[self.current] = True
+            if total >= self._needed():          # going out below 71 does not set a new opening value
+                self.latest_opening = total
+        elif isinstance(move, PutMeld):
+            self._put_down(list(move.cards))
+        elif isinstance(move, AddToMeld):
+            meld = self._meld(move.meld_id)
+            hand.remove(move.card)
+            meld.cards = _extend(meld, move.card, move.at_start)
+            self._retire_if_complete(meld)
+        elif isinstance(move, TakeJoker):
+            meld = self._meld(move.meld_id)
+            joker = meld.cards[move.index]
+            hand.remove(move.card)
+            meld.cards[move.index] = move.card
+            hand.append(joker)
+            self._retire_if_complete(meld)
+        elif isinstance(move, Discard):
+            self._discard(move.card)
+
+    def observe(self, player: int) -> Observation:
+        return Observation(
+            player=player,
+            hand=tuple(self.hands[player]),
+            hand_sizes=tuple(len(h) for h in self.hands),
+            discard_top=self.discard_pile[-1] if self.discard_pile else None,
+            discard_size=len(self.discard_pile),
+            stock_size=len(self.stock),
+            table=tuple((m.id, m.owner, m.kind, tuple(m.cards)) for m in self.table),
+            opened=tuple(self.opened),
+            latest_opening=self.latest_opening,
+            current_player=self.current,
+            phase=self.phase,
+            first_lap=self._first_lap(),
+        )
+
+    def round_scores(self) -> list[int]:
+        """Points each player gets for this round (RULES.md section 9). Lower is better.
+
+        Winner: -10. Never opened: +100. Others: the value of the cards left in hand.
+        """
+        if self.phase != OVER:
+            raise ValueError("the round is not over yet")
+        scores = []
+        for p, hand in enumerate(self.hands):
+            if p == self.winner:
+                scores.append(-10)
+            elif not self.opened[p]:
+                scores.append(100)
+            else:
+                scores.append(sum(hand_value(c) for c in hand))
+        return scores
+
+    def card_count(self) -> int:
+        """Cards in hands + stock + discard pile + table. Must always be 108."""
+        return (sum(len(h) for h in self.hands) + len(self.stock) + len(self.discard_pile)
+                + sum(len(m.cards) for m in self.table))
+
+    # ----- rule checks -----
+
+    def _why_illegal_draw(self, move) -> str | None:
+        if self.phase != DRAW:
+            return "you can only draw at the start of your turn"
+        if isinstance(move, DrawStock):
+            if not self.stock and len(self.discard_pile) <= 1:
+                return "the stock is empty and there is nothing to reshuffle"
+            return None
+        if not self.discard_pile:
+            return "the discard pile is empty"
+        if not self.opened[self.current] and not self._discard_lets_open():
+            return "before opening, you may take the discard card only if it lets you open or go out"
+        return None
+
+    def _discard_lets_open(self) -> bool:
+        """Could the player open (or go out) this turn with their hand + the top discard card?
+
+        The card does not have to be part of the opening (RULES.md section 3).
+        """
+        key = (self.turn_number, len(self.discard_pile))
+        if self._lets_open_cache[0] != key:
+            search = MeldSearch(self.hands[self.current] + [self.discard_pile[-1]])
+            # The same search that lists the Open moves, so a legal draw always leads to an Open.
+            answer = next(search.openings(self._needed(), self._first_lap()), None) is not None
+            self._lets_open_cache = (key, answer)
+        return self._lets_open_cache[1]
+
+    def _why_illegal_discard(self, card: Card) -> str | None:
+        hand = self.hands[self.current]
+        if card not in hand:
+            return "that card is not in your hand"
+        if len(hand) == 1:                       # going out: any last card, even a joker (RULES.md section 3)
+            if self._first_lap():
+                return "nobody may go out on their first turn"
+            return None   # going out with the whole hand needs no 71 (RULES.md section 11)
+        if card.is_joker:
+            return "jokers can never be discarded (except as your last card)"
+        if self.took_discard and not self.opened[self.current]:
+            return "you took the discard card before opening, so you must open this turn"
+        if self._addable(card):
+            return "plus rule: this card could be added to a meld on the table"
+        return None
+
+    def _why_illegal_open(self, move: Open) -> str | None:
+        if self.opened[self.current]:
+            return "you have already opened"
+        if not move.melds:
+            return "an opening needs at least one meld"
+        all_cards = [c for cards in move.melds for c in cards]
+        if not _in_hand(all_cards, self.hands[self.current]):
+            return "those cards are not all in your hand (or a card is used twice)"
+        values = []
+        for cards in move.melds:
+            meld = check_meld(list(cards))
+            if meld is None:
+                return f"not a valid run or set: {' '.join(map(str, cards))}"
+            values.append(meld.value)
+        rest = list(self.hands[self.current])
+        for c in all_cards:
+            rest.remove(c)
+        problem = self._why_bad_hand_after(rest)
+        if problem:
+            return problem
+        going_out = len(rest) == 1
+        if sum(values) < self._needed() and not going_out:
+            return f"your melds are worth {sum(values)}, you need {self._needed()} to open (or meld all but one card)"
+        return None
+
+    def _why_illegal_put(self, move: PutMeld) -> str | None:
+        cards = list(move.cards)
+        if not _in_hand(cards, self.hands[self.current]):
+            return "those cards are not all in your hand"
+        if check_meld(cards) is None:
+            return "not a valid run or set"
+        if sum(c.is_joker for c in cards) > MAX_JOKERS_PER_MELD:
+            return "too many jokers"
+        return self._why_bad_hand_after([c for c in self.hands[self.current] if c not in cards])
+
+    def _why_illegal_add(self, move: AddToMeld) -> str | None:
+        meld = self._meld(move.meld_id)
+        if meld is None:
+            return "no such meld"
+        if move.card not in self.hands[self.current]:
+            return "that card is not in your hand"
+        if _extend(meld, move.card, move.at_start) is None:
+            return "that card does not fit there"
+        rest = list(self.hands[self.current])
+        rest.remove(move.card)
+        return self._why_bad_hand_after(rest)
+
+    def _why_illegal_take_joker(self, move: TakeJoker) -> str | None:
+        meld = self._meld(move.meld_id)
+        if meld is None:
+            return "no such meld"
+        if not 0 <= move.index < len(meld.cards) or not meld.cards[move.index].is_joker:
+            return "there is no joker at that position"
+        if move.card.is_joker or move.card not in self.hands[self.current]:
+            return "you must replace the joker with a real card from your hand"
+        new_cards = list(meld.cards)
+        new_cards[move.index] = move.card
+        if _check_kind(meld.kind, new_cards) is None:
+            return "that card is not the one the joker stands for"
+        rest = list(self.hands[self.current])
+        rest.remove(move.card)
+        return self._why_bad_hand_after(rest + [meld.cards[move.index]])
+
+    def _why_bad_hand_after(self, rest: list[Card]) -> str | None:
+        """After melding you must still be able to discard: keep one last card (any card, you go out with it)
+        or a non-joker card. On the first lap keep 2 cards (you may not go out yet)."""
+        if self._first_lap() and len(rest) < 2:
+            return "nobody may go out on their first turn"
+        if len(rest) != 1 and not any(not c.is_joker for c in rest):
+            return "you must keep a card you can discard"
+        return None
+
+    # ----- helpers -----
+
+    def _needed(self) -> int:
+        return OPENING_MINIMUM if self.latest_opening is None else self.latest_opening + 1
+
+    def _put_down(self, cards: list[Card]) -> int:
+        """Move a (checked) meld from the hand to the table. Returns its value."""
+        hand = self.hands[self.current]
+        for c in cards:
+            hand.remove(c)
+        meld = check_meld(cards)
+        table_meld = TableMeld(self._next_meld_id, self.current, meld.kind, cards)
+        self._next_meld_id += 1
+        self.table.append(table_meld)
+        self._retire_if_complete(table_meld)
+        return meld.value
+
+    def _first_lap(self) -> bool:
+        return self.turn_number < self.num_players
+
+    def _addable(self, card: Card) -> bool:
+        """Could `card` be added to a meld on the table? (the plus rule)
+
+        Cached per table: the table changes rarely, but this is asked for every possible discard.
+        The two copies of a card give the same answer, so the cache is per kind (rank, suit).
+        """
+        table_key = tuple((m.id, tuple(m.cards)) for m in self.table)
+        if self._addable_cache[0] != table_key:
+            self._addable_cache = (table_key, {})
+        answers = self._addable_cache[1]
+        k = kind(card)
+        if k not in answers:
+            answers[k] = any(_extend(m, card, at_start) is not None
+                             for m in self.table for at_start in (True, False))
+        return answers[k]
+
+    def _meld(self, meld_id: int) -> TableMeld | None:
+        return next((m for m in self.table if m.id == meld_id), None)
+
+    def _retire_if_complete(self, meld: TableMeld) -> None:
+        """A meld that cannot grow goes to the discard pile, under the top card (RULES.md section 4)."""
+        if _can_grow(meld):
+            return
+        self.table.remove(meld)
+        if self.discard_pile:
+            top = self.discard_pile.pop()
+            self.discard_pile += meld.cards + [top]
+        else:
+            self.discard_pile += meld.cards
+
+    def _discard(self, card: Card) -> None:
+        hand = self.hands[self.current]
+        hand.remove(card)
+        self.discard_pile.append(card)
+        if not hand:
+            self.winner = self.current
+            self.phase = OVER
+            return
+        self._next_turn()
+
+    def _next_turn(self) -> None:
+        # Left to right (RULES.md section 3).
+        self.current = (self.current + 1) % self.num_players
+        self.turn_number += 1
+        self.phase = DRAW
+        self.discard_only = False
+        self._reset_turn_memory()
+
+    def _reset_turn_memory(self) -> None:
+        self.took_discard = False
+
+    def _reshuffle(self) -> None:
+        """Stock is empty: shuffle the discard pile, except its top card, into a new stock (RULES.md section 8)."""
+        top = self.discard_pile.pop()
+        self.stock = self.discard_pile
+        self.rng.shuffle(self.stock)
+        self.discard_pile = [top]
+
+
+# ---------- meld helpers (no game state) ----------
+
+_ONE_OF_EACH = [Card(rank, suit) for suit in SUITS for rank in range(1, 14)] + [Card(JOKER, None)]
+
+
+def _check_kind(kind: str, cards: list[Card]):
+    return check_run(cards) if kind == "run" else check_set(cards)
+
+
+def _extend(meld: TableMeld, card: Card, at_start: bool) -> list[Card] | None:
+    """The meld's new card list if `card` fits, otherwise None. Sets only grow at the end."""
+    if card.is_joker and sum(c.is_joker for c in meld.cards) >= MAX_JOKERS_PER_MELD:
+        return None
+    if meld.kind == "set" and at_start:
+        return None
+    new_cards = [card] + meld.cards if at_start else meld.cards + [card]
+    return new_cards if _check_kind(meld.kind, new_cards) is not None else None
+
+
+def _can_grow(meld: TableMeld) -> bool:
+    return any(_extend(meld, c, at_start) is not None for c in _ONE_OF_EACH for at_start in (True, False))
+
+
+def _in_hand(cards: list[Card], hand: list[Card]) -> bool:
+    need, have = Counter(cards), Counter(hand)
+    return all(have[c] >= n for c, n in need.items())
