@@ -17,6 +17,7 @@ import torch
 
 from .engine import OVER, GameState, Open
 from .evaluate import MOVE_CAP, RoundResult
+from .guide import WaitTracker
 from .model import encode, to_batch
 from .players import Player
 
@@ -30,10 +31,12 @@ class NetSeat(Player):
         self.model_key, self.greedy, self.record = model_key, greedy, record
         self.generator = torch.Generator()
         self.steps: list[dict] = []          # PPO data, only when record=True (the learner)
+        self.tracker = WaitTracker()         # guide.py: go out when possible, wait max 3 turns
 
     def start_round(self, seed: int) -> None:
         self.generator.manual_seed(seed)
         self.steps = []
+        self.tracker.reset()
 
 
 def round_generator(players: list[Player], round_index: int, seed_start: int):
@@ -53,7 +56,9 @@ def round_generator(players: list[Player], round_index: int, seed_start: int):
         player = players[state.current]
         obs = state.observe(state.current)
         if isinstance(player, NetSeat):
-            move = legal[0] if len(legal) == 1 else (yield player, obs, legal)
+            allowed = player.tracker.filter(obs, legal)
+            move = allowed[0] if len(allowed) == 1 else (yield player, obs, allowed)
+            player.tracker.record(obs, legal, move)
         else:
             move = player.choose(obs, legal)
         state.apply(move)
@@ -65,7 +70,7 @@ def round_generator(players: list[Player], round_index: int, seed_start: int):
 @torch.inference_mode()
 def _answer(model, questions):
     """questions: list of (seat, obs, legal) for one model. Returns one move per question."""
-    samples = [encode(obs, legal) for _, obs, legal in questions]
+    samples = [encode(obs, legal, seat.tracker.waited) for seat, obs, legal in questions]
     logits, values = model(**to_batch(samples, "cpu"))
     log_probs = torch.log_softmax(logits, dim=1)
     moves = []

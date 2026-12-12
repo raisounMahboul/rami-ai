@@ -23,7 +23,13 @@ def _scores(job):
     import torch
     torch.set_num_threads(1)
     from .model import load_player
-    ai = load_player(model_path) if model_path else HeuristicPlayer()
+    from .players import PLAYERS
+    if model_path is None:
+        ai = HeuristicPlayer()
+    elif model_path.startswith("player:"):                # a hand-written player, e.g. player:heuristic+
+        ai = PLAYERS[model_path.split(":", 1)[1]]()
+    else:
+        ai = load_player(model_path)
     out = []
     for i in round_ids:
         r = play_round([ai, HeuristicPlayer(), HeuristicPlayer(), HeuristicPlayer()], i)
@@ -40,7 +46,7 @@ def seat0_scores(model_path, rounds, workers, start=0):
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", required=True)
+    parser.add_argument("--model", required=True, help="a model file, or player:<name> (e.g. player:heuristic+)")
     parser.add_argument("--rounds", type=int, default=1000)
     parser.add_argument("--workers", type=int, default=12)
     parser.add_argument("--start", type=int, default=0,

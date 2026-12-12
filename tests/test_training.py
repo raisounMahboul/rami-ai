@@ -3,6 +3,7 @@ import torch
 
 from rami.batchplay import NetSeat, play_batched
 from rami.cards import parse
+from rami.encoding import OLD_MOVE_DIM
 from rami.encoding import (EVENT_DIM, GRID_CHANNELS, HISTORY_LEN, MOVE_DIM, STATE_DIM, card_counts, encode_grid,
                            encode_history, encode_moves, encode_state, kind_index, to_grid, unseen_counts)
 from rami.engine import MOVE_TYPES, Discard, DrawStock, GameState
@@ -74,7 +75,7 @@ def test_discard_hints_count_partners():
     for row, move, card_index in zip(rows, legal, move_card):
         if isinstance(move, Discard):
             assert card_index == kind_index(move.card)
-            assert row[-3] == min(usefulness(move.card, obs.hand), 8) / 8
+            assert row[OLD_MOVE_DIM - 3] == min(usefulness(move.card, obs.hand), 8) / 8
 
 
 def test_network_scores_every_legal_move_and_masks_padding():
@@ -134,3 +135,71 @@ def test_one_ppo_update_runs_and_changes_the_model():
     stats = ppo_update(model, torch.optim.Adam(model.parameters(), 1e-3), steps, "cpu", epochs=1, minibatch=64)
     assert all(np.isfinite(v) for v in stats.values())
     assert any(not torch.equal(a, b) for a, b in zip(before, model.parameters()))
+
+
+def test_self_play_table_gives_four_learner_seats():
+    from rami.train import _play
+    model_args = {"width": 16, "heads": 2, "layers": 1, "grid_channels": 4}
+    weights = RamiNet(**model_args).state_dict()
+    out = _play((model_args, weights, ["self", ["heuristic", "random", "heuristic"]], [0, 1], 4))
+    assert len(out) == 5                      # 4 seats from the self-play round + 1 learner from the league round
+    assert all(steps for steps, _, _ in out[:4])
+    scored = [score for _, score, _ in out[:4] if score is not None]
+    assert len(scored) in (0, 4)              # either the round was scored for every seat or for none
+
+
+def test_opponent_mix_weights():
+    import random
+    from rami.train import _pick_opponent
+    rng = random.Random(0)
+    picks = [_pick_opponent(rng, [], (15, 5, 10)) for _ in range(2000)]
+    assert set(picks) == {"heuristic", "random"}          # no past copies yet -> heuristic instead
+    assert 0.1 < picks.count("random") / 2000 < 0.25
+
+
+def test_guide_go_out_rule_and_wait_cap():
+    from types import SimpleNamespace
+    from rami.engine import Open
+    from rami.guide import MAX_WAIT, WaitTracker, goes_out
+    hand = parse("7H 8H 9H 2C 3C 4C KS")
+    go_out = Open((tuple(parse("7H 8H 9H")), tuple(parse("2C 3C 4C"))))   # leaves KS: goes out
+    open_part = Open((tuple(parse("7H 8H 9H")),))                          # leaves 4 cards
+    throw = Discard(parse("KS")[0])
+    assert goes_out(go_out, len(hand)) and not goes_out(open_part, len(hand))
+    assert goes_out(throw, 1) and not goes_out(throw, 2)
+    obs = SimpleNamespace(phase="play", hand=hand, opened=(False,) * 4, player=0)
+    tracker = WaitTracker()
+    assert tracker.filter(obs, [go_out, open_part, throw]) == [go_out]          # must go out
+    for _ in range(MAX_WAIT):                                                  # waits 3 turns
+        assert tracker.filter(obs, [open_part, throw]) == [open_part, throw]
+        tracker.record(obs, [open_part, throw], throw)
+    assert tracker.filter(obs, [open_part, throw]) == [open_part]              # then must open
+
+
+def test_old_models_load_with_zero_hint_weights():
+    from rami.encoding import OLD_MOVE_DIM, OLD_STATE_DIM
+    from rami.model import load_weights
+    model = RamiNet(width=16, heads=2, layers=1, grid_channels=4)
+    weights = {k: v.clone() for k, v in model.state_dict().items()}
+    g = model.grid.out_dim
+    for name, old, new in (("state_in.weight", OLD_STATE_DIM, STATE_DIM), ("move_in.0.weight", OLD_MOVE_DIM, MOVE_DIM)):
+        full = weights[name]
+        weights[name] = torch.cat([full[:, :old], full[:, new:]], dim=1)       # the shape an old model had
+        assert weights[name].shape[1] == old + g
+    load_weights(model, weights)
+    assert (model.state_dict()["state_in.weight"][:, OLD_STATE_DIM:STATE_DIM] == 0).all()
+    assert (model.state_dict()["move_in.0.weight"][:, OLD_MOVE_DIM:MOVE_DIM] == 0).all()
+
+
+def test_take_discard_and_opening_hints():
+    from rami.engine import Open
+    state = GameState(4, seed=3)
+    for _ in range(200):                         # play until someone may open or the round ends
+        legal = state.legal_moves()
+        obs = state.observe(state.current)
+        if any(isinstance(m, Open) for m in legal) or state.phase == "over":
+            break
+        state.apply(legal[-1])
+    rows, _ = encode_moves(obs, legal)
+    assert rows.shape == (len(legal), MOVE_DIM)
+    assert ((rows[:, OLD_MOVE_DIM:] >= 0) & (rows[:, OLD_MOVE_DIM:] <= 1)).all()

@@ -23,7 +23,8 @@ import numpy as np
 
 from .cards import SUITS, Card, hand_value
 from .engine import MOVE_TYPES, AddToMeld, Discard, DrawDiscard, Observation, Open, PutMeld, TakeJoker
-from .players import usefulness
+from .guide import MAX_WAIT, connectors, goes_out, leftovers
+from .players import _fits_meld, usefulness
 
 KINDS = 53                      # 52 normal cards (by rank and suit) + the joker
 JOKER_INDEX = 52
@@ -33,8 +34,13 @@ GRID_CHANNELS = 6
 GRID_COLUMNS = 14               # A 2 3 ... K A
 
 EVENT_DIM = len(MOVE_TYPES) + MAX_PLAYERS + KINDS                       # 7 + 4 + 53 = 64
-STATE_DIM = 3 * KINDS + 2 * MAX_PLAYERS + 2 + 2 + 1 + 2 + 1             # 175 (+ unseen jokers)
-MOVE_DIM = len(MOVE_TYPES) + 2 * KINDS + 1 + 3                          # 117 (+ 3 discard hints)
+OLD_STATE_DIM = 3 * KINDS + 2 * MAX_PLAYERS + 2 + 2 + 1 + 2 + 1         # 175 (runs 3-5)
+OLD_MOVE_DIM = len(MOVE_TYPES) + 2 * KINDS + 1 + 3                      # 117 (runs 3-5)
+# 2026-12-12 (B + C): wait hints in the state, going-out / opening / take-discard hints on the moves.
+# New columns go at the END of each part, so older models load with zero weights on them (model.py).
+STATE_DIM = OLD_STATE_DIM + 4    # can open, best opening's leftovers, live joiners for them, turns waited
+MOVE_DIM = OLD_MOVE_DIM + 7      # goes out, this opening's leftovers, live joiners for them,
+                                 # take-discard: fits the table, partners in my hand, points, unseen copies
 
 
 def kind_index(card: Card) -> int:
@@ -86,8 +92,32 @@ def _relative(values: tuple, me: int) -> list:
     return rel + [0] * (MAX_PLAYERS - n)
 
 
-def encode_state(obs: Observation) -> np.ndarray:
+def live_joiners(cards: list[Card], unseen: np.ndarray) -> float:
+    """Live copies of cards that could join these cards (guide.connectors). 0 = what I need is dead."""
+    return float(sum(unseen[SUITS.index(s) * 13 + r - 1] for c in cards for r, s in connectors(c)))
+
+
+def open_hints(obs: Observation, moves: list, unseen: np.ndarray | None = None) -> list:
+    """Per move: None, or (cards left in hand after this opening, live joiners for those cards)."""
+    if unseen is None:
+        unseen = unseen_counts(obs)
+    hints = []
+    for move in moves:
+        if isinstance(move, Open):
+            left = leftovers(move, obs.hand)
+            hints.append((len(left), live_joiners(left, unseen)))
+        else:
+            hints.append(None)
+    return hints
+
+
+def encode_state(obs: Observation, moves: list = (), waited: int = 0, hints: list | None = None) -> np.ndarray:
     me = obs.player
+    if hints is None:
+        hints = open_hints(obs, moves)
+    options = [h for h in hints if h is not None]
+    # best opening: fewest cards left, then the most live joiners
+    best_left, best_live = min(options, key=lambda h: (h[0], -h[1])) if options else (0, 0.0)
     top = np.zeros(KINDS, dtype=np.float32)
     if obs.discard_top is not None:
         top[kind_index(obs.discard_top)] = 1
@@ -103,6 +133,8 @@ def encode_state(obs: Observation) -> np.ndarray:
         np.array([obs.first_lap], dtype=np.float32),
         np.array([obs.phase == "draw", obs.phase == "play"], dtype=np.float32),
         np.array([unseen_counts(obs)[JOKER_INDEX] / 4], dtype=np.float32),
+        np.array([bool(options), best_left / 14, min(best_live, 16) / 16, min(waited, MAX_WAIT) / MAX_WAIT],
+                 dtype=np.float32),
     ]
     return np.concatenate(parts)
 
@@ -132,11 +164,14 @@ def encode_history(obs: Observation) -> tuple[np.ndarray, np.ndarray]:
     return events, padding
 
 
-def encode_moves(obs: Observation, moves: list) -> tuple[np.ndarray, np.ndarray]:
-    """One row per legal move (its type, the cards it plays, the table meld it touches, discard hints),
-    and the kind index (0..52) of the single card it plays, or -1."""
+def encode_moves(obs: Observation, moves: list, hints: list | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """One row per legal move (its type, the cards it plays, the table meld it touches, card hints,
+    going-out and opening hints), and the kind index (0..52) of the single card it plays, or -1."""
     melds = {meld_id: cards for meld_id, _, _, cards in obs.table}
     unseen = unseen_counts(obs)
+    if hints is None:
+        hints = open_hints(obs, moves, unseen)
+    new_at = OLD_MOVE_DIM
     rows = np.zeros((len(moves), MOVE_DIM), dtype=np.float32)
     move_card = np.full(len(moves), -1, dtype=np.int64)
     played_at = len(MOVE_TYPES)
@@ -165,4 +200,15 @@ def encode_moves(obs: Observation, moves: list) -> tuple[np.ndarray, np.ndarray]
             rows[i, hints_at] = min(usefulness(move.card, obs.hand), 8) / 8
             rows[i, hints_at + 1] = hand_value(move.card) / 10
             rows[i, hints_at + 2] = unseen[kind_index(move.card)] / 2
+        if isinstance(move, DrawDiscard):                   # B: own columns, so old weights don't misread them
+            card = played[0]
+            rows[i, new_at + 3] = any(_fits_meld(card, list(cards), kind_) for _, _, kind_, cards in obs.table)
+            rows[i, new_at + 4] = min(usefulness(card, obs.hand), 8) / 8
+            rows[i, new_at + 5] = hand_value(card) / 10
+            rows[i, new_at + 6] = unseen[kind_index(card)] / 2
+        rows[i, new_at] = goes_out(move, len(obs.hand))
+        if hints[i] is not None:
+            left, live = hints[i]
+            rows[i, new_at + 1] = left / 14
+            rows[i, new_at + 2] = min(live, 16) / 16
     return rows, move_card

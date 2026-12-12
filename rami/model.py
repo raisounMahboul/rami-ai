@@ -17,8 +17,9 @@ import numpy as np
 import torch
 from torch import nn
 
-from .encoding import (EVENT_DIM, GRID_CHANNELS, HISTORY_LEN, MOVE_DIM, STATE_DIM, encode_grid, encode_history,
-                       encode_moves, encode_state)
+from .encoding import (EVENT_DIM, GRID_CHANNELS, HISTORY_LEN, MOVE_DIM, OLD_MOVE_DIM, OLD_STATE_DIM, STATE_DIM,
+                       encode_grid, encode_history, encode_moves, encode_state, open_hints)
+from .guide import WaitTracker
 from .players import Player
 
 
@@ -78,12 +79,30 @@ class RamiNet(nn.Module):
         return logits, self.value(ctx).squeeze(-1)
 
 
-def encode(obs, legal_moves) -> dict:
+def encode(obs, legal_moves, waited: int = 0) -> dict:
     """Everything the network needs for one decision, as numpy arrays."""
     history, history_pad = encode_history(obs)
-    moves, move_card = encode_moves(obs, legal_moves)
-    return {"state": encode_state(obs), "grid": encode_grid(obs), "history": history, "history_pad": history_pad,
-            "moves": moves, "move_card": move_card}
+    hints = open_hints(obs, legal_moves)
+    moves, move_card = encode_moves(obs, legal_moves, hints)
+    return {"state": encode_state(obs, legal_moves, waited, hints), "grid": encode_grid(obs), "history": history,
+            "history_pad": history_pad, "moves": moves, "move_card": move_card}
+
+
+def load_weights(model: RamiNet, weights: dict) -> None:
+    """Load weights, also from models saved before the 2026-12-12 hints (smaller inputs):
+    the old input columns are copied, the new hint columns start at zero, so the old model
+    plays exactly as before until training teaches it to use the hints."""
+    weights = dict(weights)
+    for name, old_dim, new_dim in (("state_in.weight", OLD_STATE_DIM, STATE_DIM),
+                                   ("move_in.0.weight", OLD_MOVE_DIM, MOVE_DIM)):
+        w = weights[name]
+        target = model.state_dict()[name]
+        if w.shape != target.shape:
+            grown = torch.zeros_like(target)
+            grown[:, :old_dim] = w[:, :old_dim]                     # old hand/table/... columns
+            grown[:, new_dim:] = w[:, old_dim:]                     # card-grid features (after the hints)
+            weights[name] = grown
+    model.load_state_dict(weights)
 
 
 def to_batch(samples: list[dict], device) -> dict:
@@ -117,25 +136,31 @@ class NetPlayer(Player):
     def __init__(self, model: RamiNet, device="cpu", greedy: bool = True):
         self.model, self.device, self.greedy = model, torch.device(device), greedy
         self.generator = torch.Generator().manual_seed(0)
+        self.tracker = WaitTracker()
 
     def start_round(self, seed: int) -> None:
         self.generator = torch.Generator().manual_seed(seed)
+        self.tracker.reset()
+
+    def choose(self, obs, legal_moves):
+        legal = self.tracker.filter(obs, legal_moves)          # guide.py: go out when possible, wait max 3
+        move = legal[0] if len(legal) == 1 else self._pick(obs, legal)
+        self.tracker.record(obs, legal_moves, move)
+        return move
 
     @torch.no_grad()
-    def choose(self, obs, legal_moves):
-        if len(legal_moves) == 1:
-            return legal_moves[0]
-        batch = to_batch([encode(obs, legal_moves)], self.device)
+    def _pick(self, obs, legal):
+        batch = to_batch([encode(obs, legal, self.tracker.waited)], self.device)
         logits, _ = self.model(**batch)
         if self.greedy:
-            return legal_moves[int(logits[0].argmax())]
+            return legal[int(logits[0].argmax())]
         probs = torch.softmax(logits[0].float().cpu(), dim=0)
-        return legal_moves[int(torch.multinomial(probs, 1, generator=self.generator))]
+        return legal[int(torch.multinomial(probs, 1, generator=self.generator))]
 
 
 def load_player(path: str, device="cpu") -> NetPlayer:
     checkpoint = torch.load(path, map_location=device)
     model = RamiNet(**checkpoint["model_args"]).to(device)
-    model.load_state_dict(checkpoint["model"])
+    load_weights(model, checkpoint["model"])
     model.eval()
     return NetPlayer(model, device)

@@ -28,7 +28,7 @@ import torch.nn.functional as F
 from .batchplay import NetSeat, play_batched
 from .engine import Open
 from .evaluate import TRAIN_SEED_START, summarize
-from .model import NetPlayer, RamiNet, encode, to_batch
+from .model import NetPlayer, RamiNet, encode, load_weights, to_batch
 from .players import HeuristicPlayer, Player, RandomPlayer
 
 SCORE_SCALE = 100.0      # rewards are round scores / 100, so they sit around -1 .. +0.1
@@ -81,11 +81,17 @@ def _make_model(model_args: dict, weights: dict) -> RamiNet:
 
 def _play(job) -> list[tuple[list[dict], float | None, bool]]:
     """Play training rounds, `games_at_once` side by side (rami/batchplay.py).
-    Returns (learner steps, learner's final score or None if not scored, stuck) per round."""
+    Returns (learner steps, learner's final score or None if not scored, stuck) per learner seat:
+    one per league round, four per self-play round (specs == "self": 4 x current network, all learning)."""
     model_args, weights, opponent_specs, round_ids, games_at_once = job
     models = {"learner": _make_model(model_args, weights)}
     games, learner_seats = [], []
     for round_id, specs in zip(round_ids, opponent_specs):
+        if specs == "self":
+            seats = [NetSeat("learner", record=True) for _ in range(4)]
+            games.append((seats, round_id, TRAIN_SEED_START))
+            learner_seats.append(list(enumerate(seats)))
+            continue
         players = []
         for spec in specs:
             if spec == "heuristic":
@@ -100,10 +106,10 @@ def _play(job) -> list[tuple[list[dict], float | None, bool]]:
         seat = random.Random(round_id).randrange(4)      # learner's seat varies, independently of the dealer
         players.insert(seat, learner)
         games.append((players, round_id, TRAIN_SEED_START))
-        learner_seats.append((learner, seat))
+        learner_seats.append([(seat, learner)])
     results = play_batched(games, models, games_at_once)
     return [(learner.steps, None if r.scores is None else r.scores[seat], r.stuck)
-            for r, (learner, seat) in zip(results, learner_seats)]
+            for r, seats in zip(results, learner_seats) for seat, learner in seats]
 
 
 # ---------- learning ----------
@@ -202,6 +208,11 @@ def main() -> None:
     parser.add_argument("--snapshot-every", type=int, default=10, help="freeze a copy into the league")
     parser.add_argument("--eval-every", type=int, default=10)
     parser.add_argument("--eval-rounds", type=int, default=200)
+    parser.add_argument("--self-play", type=float, default=0.0,
+                        help="share of tables with 4 x the current AI, all learning (DECISIONS.md 2026-12-12)")
+    parser.add_argument("--mix", default="50,10,40",
+                        help="other tables' opponents: heuristic,random,old copies (relative weights)")
+    parser.add_argument("--init", default=None, help="continue from this model file (e.g. runs/run3/model_0200.pt)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", default=None, help="default: runs/<date>_<time>, a new folder per run")
     args = parser.parse_args()
@@ -211,8 +222,16 @@ def main() -> None:
     rng = random.Random(args.seed)
     device = torch.device(args.device)
     model_args = {"width": 64, "heads": 4, "layers": 2, "grid_channels": 16}
-    model = RamiNet(**model_args).to(device)
+    model = RamiNet(**model_args)
+    if args.init:                                        # continue training a saved model
+        saved = torch.load(args.init, map_location="cpu")
+        model_args = saved["model_args"]
+        model = RamiNet(**model_args)
+        load_weights(model, saved["model"])               # also grows older models' inputs (model.py)
+        print(f"continuing from {args.init} (iteration {saved.get('iter')})", flush=True)
+    model = model.to(device)
     model.args = model_args
+    mix = [float(x) for x in args.mix.split(",")]
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     league: list[dict] = []                              # frozen past copies (CPU weights)
     out = Path(args.out or time.strftime("runs/%Y%m%d_%H%M"))
@@ -229,7 +248,8 @@ def main() -> None:
             jobs, per_worker = [], -(-args.rounds_per_iter // args.workers)
             for w in range(0, args.rounds_per_iter, per_worker):
                 ids = list(range(next_round + w, next_round + min(w + per_worker, args.rounds_per_iter)))
-                specs = [[_pick_opponent(rng, league) for _ in range(3)] for _ in ids]
+                specs = ["self" if rng.random() < args.self_play
+                         else [_pick_opponent(rng, league, mix) for _ in range(3)] for _ in ids]
                 jobs.append((model_args, weights, specs, ids, args.games_per_worker))
             next_round += args.rounds_per_iter
             rounds = [r for part in pool.map(_play, jobs) for r in part]
@@ -281,12 +301,14 @@ def main() -> None:
     print("done", flush=True)
 
 
-def _pick_opponent(rng: random.Random, league: list[dict]):
-    """League mix: half heuristic, a few random, the rest frozen past copies (heuristic until there are any)."""
-    r = rng.random()
-    if r < 0.5 or (r >= 0.6 and not league):
+def _pick_opponent(rng: random.Random, league: list[dict], mix=(50, 10, 40)):
+    """League mix (heuristic, random, frozen past copies), as relative weights. Default: half heuristic,
+    a few random, the rest past copies. Past copies become heuristic until there are any."""
+    h, r_, c = mix
+    r = rng.random() * (h + r_ + c)
+    if r < h or (r >= h + r_ and not league):
         return "heuristic"
-    if r < 0.6:
+    if r < h + r_:
         return "random"
     return rng.choice(league)
 

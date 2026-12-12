@@ -183,6 +183,91 @@ Honest summary: the new AI is at least as good as the heuristic and probably ~2 
 not yet proven (each interval reaches just past 0). Still weaker on discards (throws a card with
 partners 45% vs 35%) and almost never takes the discard card after opening (0-3% vs 23%).
 
+## Run 6: new hints + go-out rule (2026-12-13)
+
+From run 5 model 350, same opponents as run 5 (50 % self-play, 50 % tables with 3 heuristics), 350 iterations,
+EVAL on 800 rounds. New: take-discard hints, going-out flag, wait hints, fixed go-out rule, max 3 turns waiting.
+
+Paired tests (AI − heuristic, negative = AI better), final models (not the best EVAL line):
+
+| Model | Deals 2000–3199 (1,200) | Deals 3200–7199 (4,000) |
+|---|---|---|
+| run 5, model 350 (before hints) | +0.0 ± 2.3 | **−3.5 ± 1.3 (AI better)** |
+| run 6, model 350 (with hints) | −1.1 ± 2.3 | **−4.4 ± 1.3 (AI better)** |
+
+Habits (diagnose, deals 0–999):
+| | run 5 | run 6 | heuristic |
+|---|---|---|---|
+| takes discard after opening | 0 % | 14 % | 23 % |
+| goes out when it can | 92 % | 100 % (fixed rule) | 100 % |
+| opens when it can | 100 % | 99 % (waited 8 times) | 100 % |
+| throws a card with partners | 40 % | 42 % | 35 % |
+
+Lessons: (1) the AI beats the heuristic by about 3.5–4.5 points per round, proven on 4,000 fresh deals;
+(2) the 1,200-deal test said "no difference" for run 5 because of deal luck (it lay ~1.5 margins away);
+use 4,000+ deals for verdicts; (3) the hints changed habits (takes the discard 14 %) and moved the score
+by ~0.9, which is not proven on its own.
+
+## Runs 4 and 5: self-play (2026-12-12)
+
+Run 4: from run 3 model 200, 70 % self-play tables, 30 % league (heuristic 15 / random 5 / copies 10), 350 iterations.
+Run 5: from run 4 model 350, 50 % self-play, 50 % tables with 3 heuristics, 350 iterations, EVAL on 800 rounds (±3.4).
+
+Paired tests (seat 0 vs 3 heuristics, AI − heuristic, negative = AI better):
+
+| Model | Deals | Difference | Verdict |
+|---|---|---|---|
+| run 4, model 350 | fresh 2000–3199 | +1.2 ± 2.2 | no clear difference |
+| run 5, model 350 | fresh 2000–3199 | +0.0 ± 2.3 | no clear difference |
+| run 5, model 170 (best EVAL, 42.0) | EVAL deals 0–799 (used to pick it) | −5.4 ± 2.9 | "AI better" |
+| run 5, model 170 | fresh 2000–3199 | −1.0 ± 2.4 | no clear difference |
+
+Lessons: (1) self-play did not make the test worse (Rayen predicted worse) and did not make it better;
+the AI is level with the heuristic. (2) Winner's curse: picking the best of 35 EVALs on the same deals
+turns luck into a fake −5.4; on fresh deals it shrinks to −1.0. (3) Raw EVAL scores depend on the deals:
+the heuristic itself scores 47.3 on deals 0–799 and 44.8 on 2000–3199, so "below 48" is not proof alone.
+
+## Heuristic+ attempt (2026-12-12)
+
+Paired test, seat 0 vs 3 heuristics, rounds 1–2000 (`python -m rami.compare --model player:<name>`).
+Positive = worse than the plain heuristic.
+
+| Player | Difference (points) | Verdict |
+|---|---|---|
+| heuristic+ (dead cards + don't feed, weight 3) | +1.0 ± 0.9 | slightly worse |
+| dead cards only | +0.7 ± 0.7 | no clear difference |
+| don't feed only (weight 3) | +0.7 ± 0.7 | no clear difference |
+| don't feed only (weight 1) | +0.2 ± 0.5 | no clear difference |
+
+Lesson: "obvious" discard habits don't help this heuristic; discard choice is not where it loses points.
+
+## Faster playing: batching + engine (2026-12-12)
+
+Training iteration, learning on GPU, 12 workers, 96 rounds, frozen copy joins every 3 iterations,
+10 iterations per run (first = warm-up), 3 runs. `python -m bench.bench_training --devices cuda --games 1,16`
+
+| Configuration | Playing (decisions/s) | Playing time | Learning (samples/s) | Iteration |
+|---|---|---|---|---|
+| 1 game per worker (old way) | 594 ± 36 | 3.9 s | 3233 ± 29 | 6.3 ± 0.4 s |
+| 16 games per worker (batched) | 635 ± 52 | 3.4 s | 3242 ± 81 | 5.9 ± 0.3 s |
+| batched + engine "accepts" sets | **703 ± 18** | **3.2 s** | 3291 ± 26 | **5.7 ± 0.1 s** |
+
+Overall: **~1.1× faster per iteration** (prediction was 2×).
+
+Why so little: a profile of one worker showed the network was only ~25 % of playing time; the
+engine (legal moves, meld search, plus-card search) was ~70 %. Batching sped up the 25 %.
+Each worker only has 8 rounds per iteration, so "16 at once" was really 8.
+
+Engine alone (random players, 50 games, 1 worker, same trace 00228176f9f39230 before and after):
+| Change | moves/s |
+|---|---|
+| before | 3298 ± 72 |
+| cache the meld search per hand | 3150 ± 18 (no gain: the same hand rarely comes back) |
+| "accepts" sets per meld (set lookup instead of a rule check) | **3845 ± 116 (+17 %)** |
+
+Remaining engine cost: building the meld search for every new hand (~40 % of engine time), pure
+Python object work → the Rust rewrite (DECISIONS.md: A then C).
+
 **The bar for the trained AI:** in the seat of one heuristic, against 3 heuristics, score clearly
 below ~48 (outside the ± margins).
 
