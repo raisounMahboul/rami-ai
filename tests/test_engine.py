@@ -278,11 +278,71 @@ def test_adding_needs_an_opening():
     assert "before opening" in state.why_illegal(AddToMeld(99, Card(8, "H", 1)))
 
 
+# ---------- going out with plus cards before opening (RULES.md section 11) ----------
+
+def _second_lap_with_table(hand: str, drawn: Card):
+    state = after_dealer_discard()
+    skip_to_second_lap(state)
+    p = state.current
+    state.table.append(TableMeld(98, 1 - p, "run", parse("5H 6H 7H")))
+    state.table.append(TableMeld(99, 1 - p, "run", parse("4D 5D 6D")))
+    state.hands[p] = parse(hand)
+    state.stock.append(drawn)
+    state.apply(DrawStock())
+    return state, p
+
+
+def _go_out(state, move):
+    state.apply(move)
+    hand = state.hands[state.current]
+    assert len(hand) == 1
+    state.apply(Discard(hand[0]))
+
+
+def test_going_out_with_plus_cards_only():
+    state, p = _second_lap_with_table("4H 8H", Card(3, "D", 0))       # every card fits the table
+    move = next(m for m in state.legal_moves() if isinstance(m, Open) and m.adds)
+    assert not move.melds
+    _go_out(state, move)
+    assert state.phase == OVER and state.winner == p
+
+
+def test_going_out_with_melds_and_plus_cards():
+    state, p = _second_lap_with_table("2C 3C 4C 8H", Card(13, "S", 0))  # meld 2-3-4♣, add 8♥, discard K♠
+    move = next(m for m in state.legal_moves() if isinstance(m, Open) and m.adds and m.melds)
+    _go_out(state, move)
+    assert state.winner == p
+
+
+def test_plus_cards_before_opening_only_to_go_out():
+    state, p = _second_lap_with_table("8H 13S 12D", Card(2, "C", 0))
+    assert "only be used to go out" in state.why_illegal(Open((), ((98, Card(8, "H", 0), False),)))
+    assert not any(isinstance(m, Open) and m.adds for m in state.legal_moves())
+
+
+def test_doubles_rule_extra_copy_is_not_a_plus_card():
+    # 8♥ 8♥: only one fits the 5-6-7♥ run; 3♦ 3♦: only one fits 4-5-6♦. Two cards always stay.
+    state, p = _second_lap_with_table("8H 8H 3D", Card(3, "D", 1))
+    assert not any(isinstance(m, Open) and m.adds for m in state.legal_moves())
+    assert state.is_legal(Discard(Card(8, "H", 0)))                    # the extra 8♥ may go
+
+
+def test_doubles_rule_with_room_for_both_copies():
+    state, p = _second_lap_with_table("8H 8H 13S", Card(12, "D", 0))
+    state.table.append(TableMeld(97, 1 - p, "run", parse("9H 10H JH")))   # second spot for 8♥ (before 9♥)
+    assert "plus rule" in state.why_illegal(Discard(Card(8, "H", 0)))
+
+
+def test_single_plus_card_still_blocked_before_opening():
+    state, p = _second_lap_with_table("8H 13S 12D", Card(2, "C", 0))
+    assert "plus rule" in state.why_illegal(Discard(Card(8, "H", 0)))
+
+
 # ---------- no dead ends ----------
 
-@pytest.mark.parametrize("seed", range(10))
+@pytest.mark.parametrize("seed", list(range(10)) + [1000897, 1000908, 1001050])   # the last 3 froze in training
 def test_random_play_never_gets_stuck(seed):
-    state, rng = GameState(4, seed=seed), random.Random(seed)
+    state, rng = GameState(4, seed=seed, dealer=seed % 4), random.Random(seed)
     for _ in range(3000):
         if state.phase == OVER:
             break

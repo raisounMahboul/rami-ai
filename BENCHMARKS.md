@@ -109,6 +109,80 @@ intervals are nowhere near each other.
 Scores 47.1, 49.2, 49.4, 47.4 (each ± 3.1); wins 23-27%. Overlapping again: no seat advantage.
 999 rounds scored, 1 cut off.
 
+## Training speed: CPU vs GPU (2026-12-10)
+
+Setup: PPO + league, transformer (width 64, 2 layers, 4 heads, 114,626 parameters, history 128 moves),
+96 rounds per iteration, 4 epochs, minibatch 512, seed 0, 8 iterations per run, iteration 1 = warm-up
+(not counted), 3 runs per device, CUDA synchronised before stopping the clock. Playing always runs on
+12 CPU worker processes; only the learning step moves. `python -m bench.bench_training --runs 3 --iterations 8`
+
+| Device | Learning (samples/s) | Playing (learner decisions/s) | Time per iteration |
+|---|---|---|---|
+| CPU (Core 5 210H, 8 threads) | 1019 ± 20 | 1030 ± 33 | 6.9 ± 0.2 s |
+| GPU (RTX 3050 6GB Laptop, 37 W) | **3520 ± 14** | 1080 ± 34 | **3.2 ± 0.1 s** |
+| Speed-up | **3.5×** | 1.0× (not moved) | **2.2×** |
+
+Where the time goes per iteration (about 1,300 learner decisions):
+- CPU: playing ~1.3 s + learning ~5.1 s → learning is ~80 %.
+- GPU: playing ~1.3 s + learning ~1.5 s → playing is now ~40 %: the next limit (Amdahl).
+- Playing is 1,000 decisions/s vs 26,000 engine moves/s without a network: the network call per
+  decision (batch of 1, on CPU) is now the cost of playing, not the engine.
+
+## Training run 2 (2026-12-12, final rules, from zero, 200 iterations, GPU)
+
+EVAL = learner (greedy) vs 3 heuristics, 200 fixed test rounds. Heuristic level ≈ 48.
+
+| Iteration | 10 | 30 | 50 | 60 | 100 | 140 | 170 | 200 |
+|---|---|---|---|---|---|---|---|---|
+| EVAL score | 74.5 ± 5.1 | 63.3 | 55.3 | 52.8 | **51.3 ± 6.7** | 51.4 | 54.6 | 54.5 ± 6.5 |
+| Never opened | 67% | 50% | 50% | 49% | 48% | 48% | 50% | 51% |
+
+- Learned fast until ~iteration 60 (75 → 53), then flat at 51-55: a plateau, still above 48.
+- Training score (vs the league mix) in the last 50 iterations: 43.2, better than the EVAL score:
+  the league includes random players and weak past copies, the test is 3 heuristics.
+- Entropy 2.13 → 0.47: the policy became much more certain (less exploring).
+- 0 stuck rounds, 0 skipped batches. 4.4 s per iteration on average (~15 min of compute per run).
+- Run 1 (older rules, crashed at 160): best 50.8 ± 6.4 at iteration 130. Same plateau.
+
+### Diagnosis of the run-2 AI (iteration 100), seat 0 vs 3 heuristics, 200 test rounds
+`python -m rami.diagnose --model runs/latest/model_0100.pt --rounds 200`
+
+| | AI | heuristic (same seat) |
+|---|---|---|
+| Avg round score | 51.3 | 44.8 |
+| Wins | 18% | 26% |
+| Never opened | 48% | 44% |
+| Opens when it can | 100% | 100% |
+| Takes the discard card after opening | 10% | 25% |
+| **Throws a card that has partners in hand** | **52%** | 33% |
+| **...while keeping a lone high card** | **22%** | 0% |
+| Same move as the heuristic | 40% | 100% |
+
+Main weakness: discards. It learned to open whenever it can, but it often breaks pairs and
+near-runs and keeps lone high cards, so it opens less often and loses more points.
+
+## Training run 3 (2026-12-12, new inputs: card grids + convolution, tracking, hints; 200 iterations, GPU)
+
+| Iteration | 10 | 60 | 100 | 140 | 200 |
+|---|---|---|---|---|---|
+| EVAL (200 rounds) | 51.6 ± 5.9 | 47.7 | 47.2 | **44.3** | 46.9 ± 6.6 |
+| Run 2 (old inputs) | 74.5 | 52.8 | 51.3 | 51.4 | 54.5 |
+
+Learns much faster than run 2 and opens more often (never opened ~42% vs ~50%).
+
+**Paired test** (`python -m rami.compare`): each round played with the AI and with a heuristic in seat 0,
+same deal, same 3 heuristic opponents; difference per round, 95% interval.
+
+| Model | Test rounds | AI | Heuristic | AI − heuristic | Verdict |
+|---|---|---|---|---|---|
+| iteration 200 | 1-1000 | 44.7 | 46.8 | −2.1 ± 2.7 | no clear difference |
+| iteration 140 | 1-1000 | 43.6 | 46.8 | −3.1 ± 2.7 | better, but picked on rounds 1-200 (biased) |
+| iteration 140 | 1001-2000 (fresh) | 46.5 | 48.8 | −2.3 ± 2.6 | no clear difference |
+
+Honest summary: the new AI is at least as good as the heuristic and probably ~2 points better, but
+not yet proven (each interval reaches just past 0). Still weaker on discards (throws a card with
+partners 45% vs 35%) and almost never takes the discard card after opening (0-3% vs 23%).
+
 **The bar for the trained AI:** in the seat of one heuristic, against 3 heuristics, score clearly
 below ~48 (outside the ± margins).
 

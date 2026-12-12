@@ -23,6 +23,8 @@
 - Plus rule: a player may not discard a card that could be added to a meld already on the table.
   Exception: the last card, when the player goes out, may always be discarded (even a joker, even if it could be added).
   If every card in hand could be added: the player must add cards to the table until they go out.
+  Doubles: a player holding both copies of a plus card (8♥ 8♥) when the table has room for only one
+  of them may discard the extra copy: it is not a plus card. (If there is room for both, both are plus cards.)
 
 ## 4. Melds
 - Run (suite): 3+ cards of the same suit in order (e.g. 7♥ 8♥ 9♥ 10♥). Can be long.
@@ -75,6 +77,9 @@
 - A player may go out (discard their last card) in the same turn they open.
 - Going out with the whole hand: after drawing (15 cards), a player who melds 14 cards and discards
   the last one wins the round, even if the melds are worth less than 71 (or less than the latest opening).
+- Going out this way may also use plus cards: before opening, a player may get rid of cards by adding
+  them to melds already on the table, as long as all 14 cards leave the hand (own melds + plus cards)
+  and the 15th is discarded in the same turn. Example: every card fits a meld on the table → add 14, discard 1, win.
 - Before opening, a player may take the top discard card if it lets them go out this way.
 - Nobody may go out during their first turn of the round (the first lap around the table).
 - A player may discard the card they just took from the discard pile.

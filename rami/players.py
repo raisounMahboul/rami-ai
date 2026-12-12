@@ -65,9 +65,11 @@ class HeuristicPlayer(Player):
 
         if Open in by_type:
             hand_size = len(obs.hand)
+            def cards_out(m):                                          # own melds + plus cards
+                return sum(len(meld) for meld in m.melds) + len(m.adds)
             return max(by_type[Open], key=lambda m: (
-                hand_size - sum(len(meld) for meld in m.melds) == 1,   # goes out
-                sum(len(meld) for meld in m.melds),                    # melds the most cards
+                hand_size - cards_out(m) == 1,                         # goes out
+                cards_out(m),                                          # gets rid of the most cards
             ))
         if TakeJoker in by_type:
             return by_type[TakeJoker][0]

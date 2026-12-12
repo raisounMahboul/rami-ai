@@ -46,8 +46,11 @@ class Open:
     """Open: put down all the opening melds at once (DECISIONS.md: "Stopping dead ends" = B).
 
     Worth at least 71 (or the latest opening + 1), or melds the whole hand but one card (going out).
+    Going out may also use plus cards (RULES.md section 11): `adds` are cards added to melds already
+    on the table, as (meld_id, card, at_start), applied in order after the melds. Only when going out.
     """
     melds: tuple        # tuple of melds, each a tuple of Cards in table order
+    adds: tuple = ()    # ((meld_id, card, at_start), ...)
 
 
 @dataclass(frozen=True)
@@ -105,6 +108,11 @@ class Observation:
     current_player: int
     phase: str
     first_lap: bool
+    history: tuple = ()     # public moves so far: (player, MOVE_TYPES index, visible cards); stock draws hide the card
+    discard_pile: tuple = ()  # every card in the discard pile (all were seen face up when they went there)
+
+
+MOVE_TYPES = (DrawStock, DrawDiscard, Open, PutMeld, AddToMeld, TakeJoker, Discard)
 
 
 # ---------- the game ----------
@@ -135,6 +143,7 @@ class GameState:
         self.winner: int | None = None
         self._lets_open_cache = (None, False)
         self._addable_cache = (None, {})
+        self.history: list[tuple] = []           # public record of every move (see Observation.history)
 
         # The dealer's first turn: discard only, no draw, no melds.
         self.phase = PLAY
@@ -161,6 +170,7 @@ class GameState:
         if not self.discard_only and not self.opened[self.current]:
             search = MeldSearch(hand)
             moves += [Open(o) for o in search.openings(self._needed(), self._first_lap())]
+            moves += self._going_out_with_plus(hand, search)
         elif not self.discard_only:
             moves += [PutMeld(m) for m in all_melds(hand) if self.is_legal(PutMeld(m))]
             for meld in self.table:
@@ -209,6 +219,7 @@ class GameState:
         if problem:
             raise IllegalMove(f"{move}: {problem}")
         hand = self.hands[self.current]
+        self.history.append((self.current, MOVE_TYPES.index(type(move)), _visible_cards(move, self)))
 
         if isinstance(move, DrawStock):
             if not self.stock:
@@ -221,6 +232,11 @@ class GameState:
             self.phase = PLAY
         elif isinstance(move, Open):
             total = sum(self._put_down(list(cards)) for cards in move.melds)
+            for meld_id, card, at_start in move.adds:        # plus cards (only when going out)
+                meld = self._meld(meld_id)
+                hand.remove(card)
+                meld.cards = _extend(meld, card, at_start)
+                self._retire_if_complete(meld)
             self.opened[self.current] = True
             if total >= self._needed():          # going out below 71 does not set a new opening value
                 self.latest_opening = total
@@ -255,6 +271,8 @@ class GameState:
             current_player=self.current,
             phase=self.phase,
             first_lap=self._first_lap(),
+            history=tuple(self.history),
+            discard_pile=tuple(self.discard_pile),
         )
 
     def round_scores(self) -> list[int]:
@@ -301,9 +319,11 @@ class GameState:
         """
         key = (self.turn_number, len(self.discard_pile))
         if self._lets_open_cache[0] != key:
-            search = MeldSearch(self.hands[self.current] + [self.discard_pile[-1]])
-            # The same search that lists the Open moves, so a legal draw always leads to an Open.
-            answer = next(search.openings(self._needed(), self._first_lap()), None) is not None
+            cards = self.hands[self.current] + [self.discard_pile[-1]]
+            search = MeldSearch(cards)
+            # The same searches that list the Open moves, so a legal draw always leads to an Open.
+            answer = (next(search.openings(self._needed(), self._first_lap()), None) is not None
+                      or bool(self._going_out_with_plus(cards, search, limit=1)))
             self._lets_open_cache = (key, answer)
         return self._lets_open_cache[1]
 
@@ -319,18 +339,33 @@ class GameState:
             return "jokers can never be discarded (except as your last card)"
         if self.took_discard and not self.opened[self.current]:
             return "you took the discard card before opening, so you must open this turn"
-        if self._addable(card):
+        if self._addable(card) and not self._extra_copy(card):
             return "plus rule: this card could be added to a meld on the table"
         return None
+
+    def _extra_copy(self, card: Card) -> bool:
+        """Doubles rule (RULES.md section 3): holding both copies of a plus card when the table has room
+        for only one of them, the extra copy is not a plus card and may be discarded."""
+        copies = sum(kind(c) == kind(card) for c in self.hands[self.current])
+        if copies < 2:
+            return False
+        spots = sum(_extend(m, card, at_start) is not None
+                    for m in self.table for at_start in ((True, False) if m.kind == "run" else (False,)))
+        return copies > spots
 
     def _why_illegal_open(self, move: Open) -> str | None:
         if self.opened[self.current]:
             return "you have already opened"
-        if not move.melds:
+        if not move.melds and not move.adds:
             return "an opening needs at least one meld"
-        all_cards = [c for cards in move.melds for c in cards]
+        all_cards = [c for cards in move.melds for c in cards] + [card for _, card, _ in move.adds]
         if not _in_hand(all_cards, self.hands[self.current]):
             return "those cards are not all in your hand (or a card is used twice)"
+        if move.adds:
+            if len(self.hands[self.current]) - len(all_cards) != 1 or self._first_lap():
+                return "before opening, plus cards may only be used to go out with the whole hand"
+            if self._simulate_adds(move.adds) is None:
+                return "a plus card does not fit where it is added"
         values = []
         for cards in move.melds:
             meld = check_meld(list(cards))
@@ -431,6 +466,81 @@ class GameState:
                              for m in self.table for at_start in (True, False))
         return answers[k]
 
+    def _simulate_adds(self, adds, table=None):
+        """Apply plus cards to copies of the table melds, in order. None if one does not fit.
+        A meld that cannot grow any more leaves the table (as in the real game), so later adds miss it."""
+        sim = {m.id: TableMeld(m.id, m.owner, m.kind, list(m.cards)) for m in (table or self.table)}
+        for meld_id, card, at_start in adds:
+            meld = sim.get(meld_id)
+            new_cards = None if meld is None else _extend(meld, card, at_start)
+            if new_cards is None:
+                return None
+            meld.cards = new_cards
+            if not _can_grow(meld):
+                del sim[meld_id]
+        return sim
+
+    def _greedy_adds(self, cards: list[Card]):
+        """Add as many of `cards` as possible to the table melds, one by one (real cards before jokers).
+        Returns (adds, cards left)."""
+        sim = self._simulate_adds(())
+        left = sorted(cards, key=lambda c: c.is_joker)
+        adds = []
+        progress = True
+        while progress and len(left) > 1:
+            progress = False
+            for card in left:
+                for meld in list(sim.values()):
+                    for at_start in ((True, False) if meld.kind == "run" else (False,)):
+                        new_cards = _extend(meld, card, at_start)
+                        if new_cards is not None:
+                            adds.append((meld.id, card, at_start))
+                            meld.cards = new_cards
+                            if not _can_grow(meld):
+                                del sim[meld.id]
+                            left.remove(card)
+                            progress = True
+                            break
+                    if progress:
+                        break
+                if progress:
+                    break
+        return adds, left
+
+    def _going_out_with_plus(self, hand: list[Card], search: MeldSearch | None = None, limit: int = 4) -> list:
+        """Going-out moves before opening that use plus cards (RULES.md section 11). A few are enough:
+        two ways to try (plus cards first, then melds; or melds first, then plus cards)."""
+        if self._first_lap() or not self.table or not any(self._addable(c) for c in hand):
+            return []
+        found = {}
+        # 1. Plus cards first, then melds from what is left.
+        adds, left = self._greedy_adds(hand)
+        if not adds:
+            return []
+        if len(left) == 1:
+            return [Open((), tuple(adds))]
+        # Quick test: cards that can neither be added (even after other adds) nor used in any meld
+        # must stay in the hand. Two or more of them: going out is impossible, skip the searches.
+        search = search or MeldSearch(hand)
+        meldable = {k for k, uses in zip(search.kinds, search.melds_with) if uses}
+        if sum(kind(c) not in meldable for c in left) > 1:
+            return []
+        opening = next(MeldSearch(left).openings(10**6, False), None)        # only going-out openings
+        if opening is not None:
+            return [Open(opening, tuple(adds))]
+        # 2. Only if that failed: melds first (a few ways), then plus cards for the rest.
+        for count, opening in enumerate(search.openings(0, False)):
+            if count >= 5 or len(found) >= limit:
+                break
+            rest = list(hand)
+            for cards in opening:
+                for c in cards:
+                    rest.remove(c)
+            adds, left = self._greedy_adds(rest)
+            if adds and len(left) == 1:
+                found[Open(opening, tuple(adds))] = None
+        return list(found)[:limit]
+
     def _meld(self, meld_id: int) -> TableMeld | None:
         return next((m for m in self.table if m.id == meld_id), None)
 
@@ -476,25 +586,64 @@ class GameState:
 
 # ---------- meld helpers (no game state) ----------
 
-_ONE_OF_EACH = [Card(rank, suit) for suit in SUITS for rank in range(1, 14)] + [Card(JOKER, None)]
+def _visible_cards(move, state: "GameState") -> tuple:
+    """The cards every player sees when `move` is played (a card drawn from the stock stays hidden)."""
+    if isinstance(move, DrawStock):
+        return ()
+    if isinstance(move, DrawDiscard):
+        return (state.discard_pile[-1],)
+    if isinstance(move, Open):
+        return tuple(c for cards in move.melds for c in cards) + tuple(card for _, card, _ in move.adds)
+    if isinstance(move, PutMeld):
+        return tuple(move.cards)
+    if isinstance(move, TakeJoker):
+        return (move.card, state._meld(move.meld_id).cards[move.index])
+    return (move.card,)                          # AddToMeld, Discard
+
+
+_ONE_OF_EACH =[Card(rank, suit) for suit in SUITS for rank in range(1, 14)] + [Card(JOKER, None)]
 
 
 def _check_kind(kind: str, cards: list[Card]):
     return check_run(cards) if kind == "run" else check_set(cards)
 
 
+# Whether a card fits a meld depends only on the kinds (rank, suit), not on which physical copy.
+# The same questions come back millions of times (plus rule, plus-card search), so the answers are kept.
+_FITS: dict = {}
+_GROWS: dict = {}
+_CACHE_LIMIT = 1_000_000
+
+
 def _extend(meld: TableMeld, card: Card, at_start: bool) -> list[Card] | None:
     """The meld's new card list if `card` fits, otherwise None. Sets only grow at the end."""
-    if card.is_joker and sum(c.is_joker for c in meld.cards) >= MAX_JOKERS_PER_MELD:
-        return None
     if meld.kind == "set" and at_start:
         return None
-    new_cards = [card] + meld.cards if at_start else meld.cards + [card]
-    return new_cards if _check_kind(meld.kind, new_cards) is not None else None
+    key = (meld.kind, tuple(map(kind, meld.cards)), kind(card), at_start)
+    fits = _FITS.get(key)
+    if fits is None:
+        if card.is_joker and sum(c.is_joker for c in meld.cards) >= MAX_JOKERS_PER_MELD:
+            fits = False
+        else:
+            trial = [card] + meld.cards if at_start else meld.cards + [card]
+            fits = _check_kind(meld.kind, trial) is not None
+        if len(_FITS) > _CACHE_LIMIT:
+            _FITS.clear()
+        _FITS[key] = fits
+    if not fits:
+        return None
+    return [card] + meld.cards if at_start else meld.cards + [card]
 
 
 def _can_grow(meld: TableMeld) -> bool:
-    return any(_extend(meld, c, at_start) is not None for c in _ONE_OF_EACH for at_start in (True, False))
+    key = (meld.kind, tuple(map(kind, meld.cards)))
+    grows = _GROWS.get(key)
+    if grows is None:
+        grows = any(_extend(meld, c, at_start) is not None for c in _ONE_OF_EACH for at_start in (True, False))
+        if len(_GROWS) > _CACHE_LIMIT:
+            _GROWS.clear()
+        _GROWS[key] = grows
+    return grows
 
 
 def _in_hand(cards: list[Card], hand: list[Card]) -> bool:

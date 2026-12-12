@@ -1,0 +1,168 @@
+"""Turning what a player sees into numbers for the network.
+
+DECISIONS.md: "What the AI sees" = C (full history), then 2026-12-12: B + some A + card tracking.
+
+Inputs:
+- state:   one vector about the present (own hand, top discard, table, hand sizes, who opened, ...).
+- grid:    GRID_CHANNELS pictures of the cards, 4 rows (♥ ♦ ♣ ♠) x 14 columns (A 2 .. K A).
+           The Ace is in the first AND the last column, so Q-K-A is a line too. Runs are rows,
+           sets are columns, so a convolution can see them:
+             0 my hand · 1 unseen copies (still in the stock or in other hands; 0 = dead card)
+             2 cards on the table · 3 top of the discard pile
+             4 cards the next player took from the discard pile · 5 cards the next player threw
+- history: the last HISTORY_LEN public moves, one vector per move (who, what kind, which cards).
+- moves:   one vector per legal move, plus hints for discards (partners in hand, points, unseen copies),
+           and move_card: the grid position of the single card the move plays (-1 if none).
+
+Players are written relative to the observer: 0 = me, 1 = the next player, and so on.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .cards import SUITS, Card, hand_value
+from .engine import MOVE_TYPES, AddToMeld, Discard, DrawDiscard, Observation, Open, PutMeld, TakeJoker
+from .players import usefulness
+
+KINDS = 53                      # 52 normal cards (by rank and suit) + the joker
+JOKER_INDEX = 52
+MAX_PLAYERS = 4
+HISTORY_LEN = 128               # the network sees the last 128 public moves
+GRID_CHANNELS = 6
+GRID_COLUMNS = 14               # A 2 3 ... K A
+
+EVENT_DIM = len(MOVE_TYPES) + MAX_PLAYERS + KINDS                       # 7 + 4 + 53 = 64
+STATE_DIM = 3 * KINDS + 2 * MAX_PLAYERS + 2 + 2 + 1 + 2 + 1             # 175 (+ unseen jokers)
+MOVE_DIM = len(MOVE_TYPES) + 2 * KINDS + 1 + 3                          # 117 (+ 3 discard hints)
+
+
+def kind_index(card: Card) -> int:
+    return JOKER_INDEX if card.is_joker else SUITS.index(card.suit) * 13 + card.rank - 1
+
+
+def card_counts(cards) -> np.ndarray:
+    counts = np.zeros(KINDS, dtype=np.float32)
+    for c in cards:
+        counts[kind_index(c)] += 1
+    return counts
+
+
+def to_grid(counts: np.ndarray) -> np.ndarray:
+    """53 counts -> 4 x 14 picture (the joker is not on the grid; the Ace is in columns 0 and 13)."""
+    grid = np.zeros((4, GRID_COLUMNS), dtype=np.float32)
+    grid[:, :13] = counts[:52].reshape(4, 13)
+    grid[:, 13] = grid[:, 0]
+    return grid
+
+
+def unseen_counts(obs: Observation) -> np.ndarray:
+    """Copies of each card not visible to me: 2 per card (4 jokers) minus my hand, the table, the discard pile."""
+    total = np.full(KINDS, 2.0, dtype=np.float32)
+    total[JOKER_INDEX] = 4.0
+    table_cards = [c for _, _, _, cards in obs.table for c in cards]
+    seen = card_counts(obs.hand) + card_counts(table_cards) + card_counts(obs.discard_pile)
+    return np.maximum(total - seen, 0.0)
+
+
+def _next_player_cards(obs: Observation) -> tuple[list, list]:
+    """Cards the player after me took from the discard pile, and cards they threw (this round)."""
+    nxt = (obs.player + 1) % len(obs.hand_sizes)
+    took, threw = [], []
+    for player, move_type, cards in obs.history:
+        if player != nxt:
+            continue
+        if MOVE_TYPES[move_type] is DrawDiscard:
+            took.extend(cards)
+        elif MOVE_TYPES[move_type] is Discard:
+            threw.extend(cards)
+    return took, threw
+
+
+def _relative(values: tuple, me: int) -> list:
+    """Reorder per-seat values so index 0 is `me`, 1 the next player, ...; pad to MAX_PLAYERS."""
+    n = len(values)
+    rel = [values[(me + i) % n] for i in range(n)]
+    return rel + [0] * (MAX_PLAYERS - n)
+
+
+def encode_state(obs: Observation) -> np.ndarray:
+    me = obs.player
+    top = np.zeros(KINDS, dtype=np.float32)
+    if obs.discard_top is not None:
+        top[kind_index(obs.discard_top)] = 1
+    table_cards = [c for _, _, _, cards in obs.table for c in cards]
+    parts = [
+        card_counts(obs.hand) / 2,
+        top,
+        card_counts(table_cards) / 2,
+        np.array(_relative(obs.hand_sizes, me), dtype=np.float32) / 15,
+        np.array(_relative(tuple(map(float, obs.opened)), me), dtype=np.float32),
+        np.array([obs.latest_opening is not None, (obs.latest_opening or 0) / 150], dtype=np.float32),
+        np.array([obs.stock_size / 108, obs.discard_size / 108], dtype=np.float32),
+        np.array([obs.first_lap], dtype=np.float32),
+        np.array([obs.phase == "draw", obs.phase == "play"], dtype=np.float32),
+        np.array([unseen_counts(obs)[JOKER_INDEX] / 4], dtype=np.float32),
+    ]
+    return np.concatenate(parts)
+
+
+def encode_grid(obs: Observation) -> np.ndarray:
+    top = np.zeros(KINDS, dtype=np.float32)
+    if obs.discard_top is not None:
+        top[kind_index(obs.discard_top)] = 1
+    table_cards = [c for _, _, _, cards in obs.table for c in cards]
+    took, threw = _next_player_cards(obs)
+    channels = [card_counts(obs.hand), unseen_counts(obs), card_counts(table_cards), top,
+                card_counts(took), card_counts(threw)]
+    return np.stack([to_grid(c) for c in channels]) / 2
+
+
+def encode_history(obs: Observation) -> tuple[np.ndarray, np.ndarray]:
+    """(HISTORY_LEN x EVENT_DIM events, HISTORY_LEN padding mask: True = empty slot)."""
+    events = np.zeros((HISTORY_LEN, EVENT_DIM), dtype=np.float32)
+    padding = np.ones(HISTORY_LEN, dtype=bool)
+    n_players = len(obs.hand_sizes)
+    recent = obs.history[-HISTORY_LEN:]
+    for i, (player, move_type, cards) in enumerate(recent):
+        events[i, move_type] = 1
+        events[i, len(MOVE_TYPES) + (player - obs.player) % n_players] = 1
+        events[i, len(MOVE_TYPES) + MAX_PLAYERS:] = card_counts(cards)
+        padding[i] = False
+    return events, padding
+
+
+def encode_moves(obs: Observation, moves: list) -> tuple[np.ndarray, np.ndarray]:
+    """One row per legal move (its type, the cards it plays, the table meld it touches, discard hints),
+    and the kind index (0..52) of the single card it plays, or -1."""
+    melds = {meld_id: cards for meld_id, _, _, cards in obs.table}
+    unseen = unseen_counts(obs)
+    rows = np.zeros((len(moves), MOVE_DIM), dtype=np.float32)
+    move_card = np.full(len(moves), -1, dtype=np.int64)
+    played_at = len(MOVE_TYPES)
+    target_at = played_at + KINDS
+    hints_at = target_at + KINDS + 1
+    for i, move in enumerate(moves):
+        rows[i, MOVE_TYPES.index(type(move))] = 1
+        if isinstance(move, Open):
+            played = [c for cards in move.melds for c in cards] + [card for _, card, _ in move.adds]
+        elif isinstance(move, PutMeld):
+            played = list(move.cards)
+        elif isinstance(move, DrawDiscard):
+            played = [obs.discard_top]
+        elif hasattr(move, "card"):
+            played = [move.card]
+        else:
+            played = []                                     # DrawStock: the card is unknown
+        rows[i, played_at:target_at] = card_counts(played)
+        if len(played) == 1:
+            move_card[i] = kind_index(played[0])
+        if isinstance(move, (AddToMeld, TakeJoker)):
+            rows[i, target_at:target_at + KINDS] = card_counts(melds[move.meld_id])
+        if isinstance(move, AddToMeld) and move.at_start:
+            rows[i, target_at + KINDS] = 1
+        if isinstance(move, Discard):                       # hints (DECISIONS.md: "some A")
+            rows[i, hints_at] = min(usefulness(move.card, obs.hand), 8) / 8
+            rows[i, hints_at + 1] = hand_value(move.card) / 10
+            rows[i, hints_at + 2] = unseen[kind_index(move.card)] / 2
+    return rows, move_card

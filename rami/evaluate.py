@@ -35,6 +35,7 @@ class RoundResult:
     winner: int | None
     opened: list
     moves: int
+    stuck: bool = False     # stopped because no legal move existed (a rules gap), not scored
 
 
 @dataclass
@@ -60,8 +61,12 @@ def play_round(players: list[Player], round_index: int, seed_start: int = TEST_S
     moves = 0
     while state.phase != OVER and moves < MOVE_CAP:
         seat = state.current
-        move = players[seat].choose(state.observe(seat), state.legal_moves())
-        state.apply(move)
+        legal = state.legal_moves()
+        if not legal:
+            # No legal move: a gap in the rules (DECISIONS.md, 2026-12-12). The round is stopped and
+            # not scored, like a cut-off round; `stuck` counts them so new gaps are noticed.
+            return RoundResult(round_index, dealer, None, None, list(state.opened), moves, stuck=True)
+        state.apply(players[seat].choose(state.observe(seat), legal))
         moves += 1
     scores = state.round_scores() if state.phase == OVER else None
     return RoundResult(round_index, dealer, scores, state.winner, list(state.opened), moves)
@@ -105,8 +110,10 @@ def summarize(players: list[Player], results: list[RoundResult]) -> list[SeatSum
 
 
 def report(players: list[Player], results: list[RoundResult]) -> str:
-    cut_off = sum(r.scores is None for r in results)
-    lines = [f"{len(results)} rounds, {cut_off} cut off after {MOVE_CAP} moves (not scored)",
+    stuck = sum(r.stuck for r in results)
+    cut_off = sum(r.scores is None for r in results) - stuck
+    lines = [f"{len(results)} rounds, {cut_off} cut off after {MOVE_CAP} moves, {stuck} stuck (no legal move); "
+             f"neither is scored",
              f"{'seat':<5}{'player':<12}{'avg score':>16}{'win':>8}{'never opened':>14}{'dealt':>7}"]
     for s in summarize(players, results):
         lines.append(f"{s.seat:<5}{s.name:<12}{s.mean_score:>9.1f} ± {s.ci95:<4.1f}"

@@ -1,3 +1,6 @@
 pytest
 hypothesis
 numba
+# PyTorch with CUDA 13.0 (RTX 3050 Laptop, driver 581.29). Install it with:
+#   python -m pip install torch --index-url https://download.pytorch.org/whl/cu130
+torch
