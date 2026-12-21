@@ -1,0 +1,8 @@
+# Docker sees nothing except what is listed here: no secrets, no training logs, no 3 GB of packages.
+*
+!requirements-app.txt
+!rami/*.py
+!web
+web/node_modules
+web/dist
+!runs/run9/model_0350.onnx

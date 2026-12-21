@@ -1,0 +1,12 @@
+# Start: docker compose up -d --build     Play: http://localhost:8080     Stop: docker compose down
+services:
+  game:
+    build: .
+    image: rami
+    ports:
+      - "127.0.0.1:8080:8000" # only this computer can open it; 8000 stays free for the normal game server
+    volumes:
+      - saves:/app/runs # the scores live outside the box, so a new box finds them again
+
+volumes:
+  saves:

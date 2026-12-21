@@ -1,5 +1,4 @@
-# Runs on GitHub's computers at every push: the same tests as on ours, in two jobs side by side.
-# The Docker image gets its own job once the Dockerfile exists (Phase 5).
+# Runs on GitHub's computers at every push: the same tests as on ours, in jobs side by side.
 name: tests
 
 on:
@@ -41,3 +40,21 @@ jobs:
       - run: npm ci # exactly the versions of package-lock.json
       - run: npm test
       - run: npm run build
+
+  # Builds the Docker box and plays a round in it. The real AI is never on GitHub, so an untrained one goes in.
+  box:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+          cache: pip
+      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements.txt
+      - run: python -m rami.export_onnx --untrained --out runs/run9/model_0350.onnx
+      - run: docker compose up -d --build
+      - run: python tests/play_in_box.py http://localhost:8080
+      - if: failure()
+        run: docker compose logs
