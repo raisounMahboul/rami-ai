@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rami AI learning speed</title>
+<style>
+:root { color-scheme: light; --page:#f9f9f9; --surface:#fff; --ink:#191919; --ink2:#666; --grid:#e7e7e7;
+        --axis:#c2c2c2; --border:rgba(11,11,11,.1); --bar:#257de0; }
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030;
+          --axis:#474747; --border:rgba(255,255,255,.1); --bar:#338ced; }
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 24px; max-width: 860px; background: var(--page); color: var(--ink);
+       font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 0; }
+p { margin: 2px 0 12px; color: var(--ink2); }
+a { color: inherit; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin: 16px 0; }
+.row { display: grid; grid-template-columns: 120px 1fr; gap: 12px; align-items: center; padding: 4px 0; }
+.track { position: relative; height: 20px; border-left: 1px solid var(--axis); margin-right: 64px; }
+.bar { height: 100%; background: var(--bar); border-radius: 0 4px 4px 0; }
+.error { position: absolute; top: 50%; border-top: 2px solid var(--ink); }
+.value { position: absolute; top: 0; padding-left: 8px; font-variant-numeric: tabular-nums; }
+.row:hover, .row:focus { background: var(--grid); outline: none; }
+#tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); display: none;
+       border-radius: 6px; padding: 8px 10px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+summary { cursor: pointer; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 14px 4px 0; border-bottom: 1px solid var(--grid); }
+</style>
+</head>
+<body>
+<h1>How fast does the AI learn?</h1>
+<p id="status">Loading…</p>
+<div id="charts"></div>
+<details><summary>All measurements as a table</summary><div class="scroll"><table id="table"></table></div></details>
+<p><a href="/">Training charts</a></p>
+<div id="tip"></div>
+<script>
+const CHARTS = [
+  { title: "Processor, graphics card, 16-bit", help: "Same network, 512 decisions at a time.",
+    pick: r => r.batch === 512 && r.width === 64, order: ["cpu", "fp32", "bf16"], key: "precision",
+    name: r => ({ cpu: "Processor", fp32: "GPU, 32-bit", bf16: "GPU, 16-bit" })[r.precision] },
+  { title: "More decisions at a time", help: "GPU, 16-bit, same network. After 512 there is little left to gain.",
+    pick: r => r.precision === "bf16" && r.width === 64, name: r => r.batch + " at a time" },
+  { title: "A bigger brain", help: "GPU, 16-bit, 512 decisions at a time. More numbers to calculate, so slower.",
+    pick: r => r.precision === "bf16" && r.batch === 512, name: r => r.params.toLocaleString("en") + " numbers" },
+];
+const $ = id => document.getElementById(id), round = v => Math.round(v).toLocaleString("en");
+function html(tag, parent, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  parent.append(e);
+  return e;
+}
+function details(r, box) {
+  const tip = $("tip");
+  tip.textContent = `${round(r.samples_per_s)} ± ${round(r.stdev)} decisions per second` +
+    (r.precision === "cpu" ? "" : `, ${round(r.memory_mib)} MB of GPU memory`);
+  tip.style.display = "block";
+  tip.style.left = Math.max(8, Math.min(box.left + 130, innerWidth - tip.offsetWidth - 8)) + "px";
+  tip.style.top = Math.max(8, box.top - tip.offsetHeight - 6) + "px";
+}
+async function start() {
+  const data = await (await fetch("/speed-data")).json(), rows = data.rows;
+  $("status").textContent = `Decisions learned per second, higher is better. ${data.gpu}, average of ${data.runs} runs; ` +
+    "the thin line shows how much the runs differed. All bars use the same scale.";
+  const top = Math.max(...rows.map(r => r.samples_per_s + r.stdev)), pct = v => 100 * v / top + "%";
+  for (const c of CHARTS) {
+    const card = html("div", $("charts"), undefined, "card");
+    html("h2", card, c.title);
+    html("p", card, c.help);
+    const shown = rows.filter(c.pick);
+    if (c.order) shown.sort((a, b) => c.order.indexOf(a[c.key]) - c.order.indexOf(b[c.key]));
+    for (const r of shown) {
+      const row = html("div", card, undefined, "row");
+      row.tabIndex = 0;
+      html("span", row, c.name(r));
+      const track = html("div", row, undefined, "track");
+      html("div", track, undefined, "bar").style.width = pct(r.samples_per_s);
+      const error = html("i", track, undefined, "error");
+      error.style.left = pct(r.samples_per_s - r.stdev);
+      error.style.width = pct(2 * r.stdev);
+      html("span", track, round(r.samples_per_s), "value").style.left = pct(r.samples_per_s + r.stdev);
+      row.onpointerenter = row.onfocus = () => details(r, row.getBoundingClientRect());
+      row.onpointerleave = row.onblur = () => { $("tip").style.display = "none"; };
+    }
+  }
+  const head = html("tr", $("table"));
+  for (const t of ["Format", "Batch", "Numbers in the network", "Decisions per second", "±", "GPU memory (MB)"]) html("th", head, t);
+  for (const r of rows) {
+    const tr = html("tr", $("table"));
+    for (const t of [r.precision, r.batch, round(r.params), round(r.samples_per_s), round(r.stdev),
+                     r.precision === "cpu" ? "-" : round(r.memory_mib)]) html("td", tr, t);
+  }
+}
+start().catch(() => { $("status").textContent = "No measurements found. Make them with: python -m bench.bench_batches"; });
+</script>
+</body>
+</html>

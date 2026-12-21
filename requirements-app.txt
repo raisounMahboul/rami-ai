@@ -1,0 +1,7 @@
+# Only what the web app needs to PLAY (the Docker box): no PyTorch.
+# Python 3.11 to 3.14: onnxruntime has no version for 3.15 yet (2026-12-21).
+numpy
+numba
+fastapi
+uvicorn
+onnxruntime

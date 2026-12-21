@@ -4,3 +4,11 @@ numba
 # PyTorch with CUDA 13.0 (RTX 3050 Laptop, driver 581.29). Install it with:
 #   python -m pip install torch --index-url https://download.pytorch.org/whl/cu130
 torch
+# web app
+fastapi
+uvicorn
+httpx
+# saving the AI as ONNX (rami/export_onnx.py) and checking it
+onnx
+onnxscript
+onnxruntime; python_version < "3.15"

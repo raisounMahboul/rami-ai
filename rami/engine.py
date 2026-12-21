@@ -28,6 +28,9 @@ DRAW = "draw"      # the player must draw
 PLAY = "play"      # meld / add / take a joker, then discard
 OVER = "over"      # the round has ended
 
+JOKER_RULE = "joker rule: this card could replace a joker on the table"
+JOKER_SPOT = "joker"   # in Open.adds, instead of at_start: the card takes the place of a joker of that meld
+
 
 # ---------- moves ----------
 
@@ -48,6 +51,7 @@ class Open:
     Worth at least 71 (or the latest opening + 1), or melds the whole hand but one card (going out).
     Going out may also use plus cards (RULES.md section 11): `adds` are cards added to melds already
     on the table, as (meld_id, card, at_start), applied in order after the melds. Only when going out.
+    With JOKER_SPOT as at_start, the card takes a joker's place; that joker is out of the round (nobody gets it).
     """
     melds: tuple        # tuple of melds, each a tuple of Cards in table order
     adds: tuple = ()    # ((meld_id, card, at_start), ...)
@@ -144,6 +148,7 @@ class GameState:
         self._lets_open_cache = (None, False)
         self._addable_cache = (None, {})
         self._plus_cache = (None, {})
+        self._no_move_cache = (None, False)
         self._table_version = 0                  # goes up whenever the table changes (cache key)
         self.history: list[tuple] = []           # public record of every move (see Observation.history)
 
@@ -237,7 +242,12 @@ class GameState:
             for meld_id, card, at_start in move.adds:        # plus cards (only when going out)
                 meld = self._meld(meld_id)
                 hand.remove(card)
-                meld.cards = _extend(meld, card, at_start)
+                if at_start == JOKER_SPOT:
+                    index = _joker_index(meld, card)
+                    self.discard_pile.insert(0, meld.cards[index])       # out of the round, under the pile
+                    meld.cards[index] = card
+                else:
+                    meld.cards = _extend(meld, card, at_start)
                 self._retire_if_complete(meld)
             self.opened[self.current] = True
             if total >= self._needed():          # going out below 71 does not set a new opening value
@@ -338,6 +348,32 @@ class GameState:
         return self._lets_open_cache[1]
 
     def _why_illegal_discard(self, card: Card) -> str | None:
+        problem = self._why_bad_discard(card)
+        if problem == JOKER_RULE and self._no_other_move():
+            return None                                      # never leave a player without any move
+        return problem
+
+    def _no_other_move(self) -> bool:
+        """Would the joker rule leave the current player with nothing to do? (very rare)"""
+        hand = self.hands[self.current]
+        key = (tuple(hand), self._table_key(), self.turn_number)
+        if self._no_move_cache[0] != key:
+            self._no_move_cache = (key, self._search_no_other_move(hand))
+        return self._no_move_cache[1]
+
+    def _search_no_other_move(self, hand: list[Card]) -> bool:
+        if any(self._why_bad_discard(c) is None for c in hand):
+            return False
+        if not self.opened[self.current]:
+            search = _meld_search(hand)
+            return (next(search.openings(self._needed(), self._first_lap()), None) is None
+                    and not self._going_out_with_plus(hand, search))
+        moves = [PutMeld(m) for m in all_melds(hand)]
+        moves += [AddToMeld(m.id, c, s) for m in self.table for c in hand for s in (True, False)]
+        moves += [TakeJoker(m.id, i, c) for m in self.table for i, j in enumerate(m.cards) if j.is_joker for c in hand]
+        return not any(self.is_legal(m) for m in moves)
+
+    def _why_bad_discard(self, card: Card) -> str | None:
         hand = self.hands[self.current]
         if card not in hand:
             return "that card is not in your hand"
@@ -351,16 +387,23 @@ class GameState:
             return "you took the discard card before opening, so you must open this turn"
         if self._addable(card) and not self._extra_copy(card):
             return "plus rule: this card could be added to a meld on the table"
+        if any(kind(card) in _joker_places(m) for m in self.table) and not self._extra_copy(card):
+            return JOKER_RULE
         return None
 
     def _extra_copy(self, card: Card) -> bool:
-        """Doubles rule (RULES.md section 3): holding both copies of a plus card when the table has room
-        for only one of them, the extra copy is not a plus card and may be discarded."""
+        """Doubles rule (RULES.md section 3): holding both copies of a card when the table has a place
+        for only one of them (to add it, or to replace a joker), the extra copy may be discarded."""
         copies = sum(kind(c) == kind(card) for c in self.hands[self.current])
         if copies < 2:
             return False
         k = kind(card)
-        spots = sum((k in start) + (k in end) for start, end in map(_accepts, self.table))
+        spots = 0
+        for meld in self.table:
+            start, end = _accepts(meld)
+            adds, joker = (k in start) + (k in end), k in _joker_places(meld)
+            # A set takes each suit once: adding the card and replacing a joker with it is the same place.
+            spots += max(adds, joker) if meld.kind == "set" else adds + joker
         return copies > spots
 
     def _why_illegal_open(self, move: Open) -> str | None:
@@ -475,13 +518,17 @@ class GameState:
             answers[k] = any(k in start or k in end for start, end in map(_accepts, self.table))
         return answers[k]
 
+    def _has_place(self, card: Card) -> bool:
+        """Can `card` leave the hand when going out: added to a meld, or in a joker's place?"""
+        return self._addable(card) or any(kind(card) in _joker_places(m) for m in self.table)
+
     def _simulate_adds(self, adds, table=None):
         """Apply plus cards to copies of the table melds, in order. None if one does not fit.
         A meld that cannot grow any more leaves the table (as in the real game), so later adds miss it."""
         sim = {m.id: TableMeld(m.id, m.owner, m.kind, list(m.cards)) for m in (table or self.table)}
         for meld_id, card, at_start in adds:
             meld = sim.get(meld_id)
-            new_cards = None if meld is None else _extend(meld, card, at_start)
+            new_cards = None if meld is None else _place(meld, card, at_start)
             if new_cards is None:
                 return None
             meld.cards = new_cards
@@ -504,12 +551,14 @@ class GameState:
                     break
                 k = kind(card)
                 for meld_id, (start, end) in list(accepts.items()):
+                    meld = sim[meld_id]
                     at_start = k in start
                     if not at_start and k not in end:
-                        continue
-                    meld = sim[meld_id]
+                        if k not in _joker_places(meld):
+                            continue
+                        at_start = JOKER_SPOT
                     adds.append((meld_id, card, at_start))
-                    meld.cards = [card] + meld.cards if at_start else meld.cards + [card]
+                    meld.cards = _place(meld, card, at_start)
                     accepts[meld_id] = _accepts(meld)
                     if not any(accepts[meld_id]):           # the meld cannot grow: it leaves the table
                         del sim[meld_id], accepts[meld_id]
@@ -530,7 +579,7 @@ class GameState:
         return cache[key]
 
     def _search_going_out_with_plus(self, hand: list[Card], search: MeldSearch | None, limit: int) -> list:
-        if self._first_lap() or not self.table or not any(self._addable(c) for c in hand):
+        if self._first_lap() or not self.table or not any(self._has_place(c) for c in hand):
             return []
         search = search or _meld_search(hand)
         if self._two_cards_must_stay(hand, search):
@@ -570,7 +619,7 @@ class GameState:
         if any(c.is_joker for c in hand):
             return False
         meldable = {k for k, uses in zip(search.kinds, search.melds_with) if uses}
-        addable = {kind(c) for c in hand if self._addable(c)}
+        addable = {kind(c) for c in hand if self._has_place(c)}
         stuck = [c for c in hand if kind(c) not in meldable and kind(c) not in addable]
         if len(stuck) < 2:
             return False
@@ -693,6 +742,41 @@ def _accepts(meld: TableMeld) -> tuple[frozenset, frozenset]:
             _ACCEPTS.clear()
         answer = _ACCEPTS[key] = (start, end)
     return answer
+
+
+_JOKER_PLACES: dict = {}
+
+
+def _joker_places(meld: TableMeld) -> frozenset:
+    """The card kinds that could replace a joker of this meld, computed once per meld shape."""
+    if not any(c.is_joker for c in meld.cards):
+        return frozenset()
+    key = (meld.kind, tuple(map(kind, meld.cards)))
+    places = _JOKER_PLACES.get(key)
+    if places is None:
+        places = frozenset(
+            kind(card) for i, joker in enumerate(meld.cards) if joker.is_joker for card in _ONE_OF_EACH[:-1]
+            if _check_kind(meld.kind, meld.cards[:i] + [card] + meld.cards[i + 1:]) is not None)
+        if len(_JOKER_PLACES) > _CACHE_LIMIT:
+            _JOKER_PLACES.clear()
+        _JOKER_PLACES[key] = places
+    return places
+
+
+def _joker_index(meld: TableMeld, card: Card) -> int | None:
+    """Which joker of the meld `card` stands for (None if there is none)."""
+    if kind(card) not in _joker_places(meld):
+        return None
+    return next(i for i, joker in enumerate(meld.cards) if joker.is_joker
+                and _check_kind(meld.kind, meld.cards[:i] + [card] + meld.cards[i + 1:]) is not None)
+
+
+def _place(meld: TableMeld, card: Card, where) -> list[Card] | None:
+    """The meld's new cards with `card` at the start (True), the end (False) or in a joker's place."""
+    if where != JOKER_SPOT:
+        return _extend(meld, card, where)
+    index = _joker_index(meld, card)
+    return None if index is None else meld.cards[:index] + [card] + meld.cards[index + 1:]
 
 
 def _can_grow(meld: TableMeld) -> bool:

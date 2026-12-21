@@ -7,3 +7,6 @@ __pycache__/
 # trained models and training logs (never commit model weights)
 runs/
 *.pt
+# web page: downloaded packages and the built page
+node_modules/
+web/dist/

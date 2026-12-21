@@ -25,6 +25,10 @@
   If every card in hand could be added: the player must add cards to the table until they go out.
   Doubles: a player holding both copies of a plus card (8♥ 8♥) when the table has room for only one
   of them may discard the extra copy: it is not a plus card. (If there is room for both, both are plus cards.)
+- Joker rule: a player may not discard a card that could replace a joker in a meld on the table, even
+  before opening. Example: 🃏 K♣ A♣ is on the table → nobody may discard Q♣. After opening, the player can
+  swap it for the joker. The last card and the doubles exceptions work as for plus cards.
+  If a player would have no move at all because of this rule, they may discard such a card.
 
 ## 4. Melds
 - Run (suite): 3+ cards of the same suit in order (e.g. 7♥ 8♥ 9♥ 10♥). Can be long.
@@ -83,3 +87,6 @@
 - Before opening, a player may take the top discard card if it lets them go out this way.
 - Nobody may go out during their first turn of the round (the first lap around the table).
 - A player may discard the card they just took from the discard pile.
+- Going out this way, a card may also take the place of a joker in a meld on the table (🃏 standing for J♥ → J♥).
+  The joker is then out of the round: nobody gets it, and it may not be used to go out. Only when the player
+  finishes the whole hand this turn; otherwise a joker can only be taken after opening (section 7).

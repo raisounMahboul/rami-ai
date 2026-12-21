@@ -29,6 +29,7 @@ from .batchplay import NetSeat, play_batched
 from .engine import Open
 from .evaluate import TRAIN_SEED_START, summarize
 from .model import NetPlayer, RamiNet, encode, load_weights, to_batch
+from .patient import PatientPlayer
 from .players import HeuristicPlayer, Player, RandomPlayer
 
 SCORE_SCALE = 100.0      # rewards are round scores / 100, so they sit around -1 .. +0.1
@@ -96,6 +97,8 @@ def _play(job) -> list[tuple[list[dict], float | None, bool]]:
         for spec in specs:
             if spec == "heuristic":
                 players.append(HeuristicPlayer())
+            elif spec == "patient":                      # sometimes waits instead of opening (rami/patient.py)
+                players.append(PatientPlayer())
             elif spec == "random":
                 players.append(RandomPlayer())
             else:                                        # a frozen past copy: build each network once
@@ -129,7 +132,10 @@ def advantages(steps: list[dict], final_score: float, bonus: float, gamma=1.0, l
 
 
 def ppo_update(model, optimizer, samples, device, epochs=4, minibatch=512, clip=0.2,
-               value_coef=0.5, entropy_coef=0.01) -> dict:
+               value_coef=0.5, entropy_coef=0.01, precision="fp32") -> dict:
+    """precision: fp32 | tf32 (faster 32-bit matrix products) | bf16 (16-bit autocast) | bf16+tf32."""
+    torch.set_float32_matmul_precision("high" if "tf32" in precision else "highest")
+    device = torch.device(device)
     model.train()
     n = len(samples)
     stats = {"policy_loss": 0.0, "value_loss": 0.0, "entropy": 0.0, "batches": 0}
@@ -144,7 +150,9 @@ def ppo_update(model, optimizer, samples, device, epochs=4, minibatch=512, clip=
             ret = torch.tensor([s["ret"] for s in chunk], device=device)
             adv = (adv - adv.mean()) / (adv.std() + 1e-8)
 
-            logits, value = model(**batch)
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled="bf16" in precision):
+                logits, value = model(**batch)
+            logits, value = logits.float(), value.float()   # the loss is always computed in 32-bit
             log_probs = torch.log_softmax(logits, dim=1)
             logp = log_probs.gather(1, action[:, None]).squeeze(1)
             # Clamp before exp: a rarely sampled move can make the ratio overflow to inf (then NaN).
@@ -202,6 +210,9 @@ def main() -> None:
                         help="games each worker plays side by side (1 = one move at a time, the old way)")
     parser.add_argument("--epochs", type=int, default=4)
     parser.add_argument("--minibatch", type=int, default=512)
+    parser.add_argument("--precision", default=None, choices=["fp32", "tf32", "bf16", "bf16+tf32"],
+                        help="number format for the learning step; default: bf16 on the GPU, fp32 on the CPU "
+                             "(DECISIONS.md 2026-12-21)")
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--open-bonus", type=float, default=0.2, help="opening bonus at the start (0.2 = 20 points)")
     parser.add_argument("--bonus-fade", type=int, default=100, help="iterations until the bonus reaches 0")
@@ -211,8 +222,10 @@ def main() -> None:
     parser.add_argument("--self-play", type=float, default=0.0,
                         help="share of tables with 4 x the current AI, all learning (DECISIONS.md 2026-12-12)")
     parser.add_argument("--mix", default="50,10,40",
-                        help="other tables' opponents: heuristic,random,old copies (relative weights)")
+                        help="other tables' opponents: heuristic,random,old copies[,patient] (relative weights)")
     parser.add_argument("--init", default=None, help="continue from this model file (e.g. runs/run3/model_0200.pt)")
+    parser.add_argument("--first-round", type=int, default=0,
+                        help="skip this many training deals; use it with --init, or the run repeats the old deals")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", default=None, help="default: runs/<date>_<time>, a new folder per run")
     args = parser.parse_args()
@@ -221,6 +234,7 @@ def main() -> None:
     np.random.seed(args.seed)
     rng = random.Random(args.seed)
     device = torch.device(args.device)
+    precision = args.precision or ("bf16" if device.type == "cuda" else "fp32")
     model_args = {"width": 64, "heads": 4, "layers": 2, "grid_channels": 16}
     model = RamiNet(**model_args)
     if args.init:                                        # continue training a saved model
@@ -237,9 +251,9 @@ def main() -> None:
     out = Path(args.out or time.strftime("runs/%Y%m%d_%H%M"))
     out.mkdir(parents=True, exist_ok=True)
     log = (out / "log.jsonl").open("a")
-    print(f"device={device} params={sum(p.numel() for p in model.parameters()):,}", flush=True)
+    print(f"device={device} precision={precision} params={sum(p.numel() for p in model.parameters()):,}", flush=True)
 
-    next_round = 0
+    next_round = args.first_round
     with ProcessPoolExecutor(args.workers, initializer=_init_worker) as pool:
         for it in range(1, args.iterations + 1):
             # 1. play
@@ -272,7 +286,8 @@ def main() -> None:
             if device.type == "cuda":
                 torch.cuda.synchronize()
             t1 = time.perf_counter()
-            stats = ppo_update(model, optimizer, samples, device, args.epochs, args.minibatch)
+            stats = ppo_update(model, optimizer, samples, device, args.epochs, args.minibatch,
+                               precision=precision)
             if device.type == "cuda":
                 torch.cuda.synchronize()                 # GPU calls are asynchronous: wait before stopping the clock
             t_learn = time.perf_counter() - t1
@@ -302,10 +317,12 @@ def main() -> None:
 
 
 def _pick_opponent(rng: random.Random, league: list[dict], mix=(50, 10, 40)):
-    """League mix (heuristic, random, frozen past copies), as relative weights. Default: half heuristic,
-    a few random, the rest past copies. Past copies become heuristic until there are any."""
-    h, r_, c = mix
-    r = rng.random() * (h + r_ + c)
+    """League mix (heuristic, random, frozen past copies, patient), as relative weights. Default: half
+    heuristic, a few random, the rest past copies. Past copies become heuristic until there are any."""
+    h, r_, c, p = (*mix, 0)[:4]
+    r = rng.random() * (h + r_ + c + p)
+    if r >= h + r_ + c and p:
+        return "patient"
     if r < h or (r >= h + r_ and not league):
         return "heuristic"
     if r < h + r_:

@@ -4,7 +4,7 @@ import pytest
 
 from rami.cards import Card, parse
 from rami.engine import (DRAW, OVER, PLAY, AddToMeld, Discard, DrawDiscard, DrawStock, GameState,
-                         IllegalMove, Open, PutMeld, TableMeld, TakeJoker)
+                         JOKER_SPOT, IllegalMove, Open, PutMeld, TableMeld, TakeJoker)
 
 
 def play_random(state: GameState, moves: int, seed: int) -> None:
@@ -350,3 +350,95 @@ def test_random_play_never_gets_stuck(seed):
         assert legal, "no legal move: dead end"
         state.apply(rng.choice(legal))
     assert state.card_count() == 108
+
+
+# ---------- joker rule: a card that could replace a joker (RULES.md section 3) ----------
+
+def _with_joker_meld(hand: str, kind_: str, meld: str):
+    state = after_dealer_discard()
+    skip_to_second_lap(state)
+    p = state.current
+    state.table = [TableMeld(98, 0, kind_, parse(meld))]
+    state.hands[p] = parse(hand)
+    state.phase = PLAY
+    return state, p
+
+
+def _reason(state, text):
+    return state.why_illegal(Discard(parse(text)[0]))
+
+
+def test_card_that_replaces_a_joker_cannot_be_thrown():
+    state, p = _with_joker_meld("QC JC 10C QD 2D", "run", "JK KC AC")       # the joker is Q♣
+    assert "joker rule" in _reason(state, "QC")
+    assert "plus rule" in _reason(state, "JC")
+    assert _reason(state, "10C") is None and _reason(state, "QD") is None
+    state.opened[p] = True                                                  # opened: still not thrown, but swapped
+    assert "joker rule" in _reason(state, "QC")
+    state.apply(TakeJoker(98, 0, Card(12, "C", 0)))
+    assert any(c.is_joker for c in state.hands[p])
+
+
+def test_joker_rule_exceptions_doubles_and_last_card():
+    state, _ = _with_joker_meld("QC QC 2D", "run", "JK KC AC")
+    assert _reason(state, "QC") is None                                     # one place, two copies
+    state, p = _with_joker_meld("QC", "run", "JK KC AC")
+    state.opened[p] = True
+    assert _reason(state, "QC") is None                                     # going out
+
+
+def test_joker_rule_in_a_set_counts_one_place():
+    state, _ = _with_joker_meld("7C 7C 2D", "set", "7H 7D JK")
+    assert _reason(state, "7C") is None
+    state, _ = _with_joker_meld("7C 9C 2D", "set", "7H 7D JK")
+    assert _reason(state, "7C") is not None
+
+
+def test_joker_rule_never_leaves_a_player_without_a_move():
+    state, _ = _with_joker_meld("QC 9H", "run", "JK KC AC")
+    state.turn_number = 1                                                   # first lap: nobody may go out
+    assert state.legal_moves() == [Discard(Card(9, "H", 0))]                # another card is free: Q♣ stays forbidden
+    state.table.append(TableMeld(99, 0, "run", parse("JK 10H JH")))         # now 9♥ has a joker's place too
+    assert set(state.legal_moves()) == {Discard(Card(12, "C", 0)), Discard(Card(9, "H", 0))}
+
+
+# ---------- going out with a card in a joker's place (RULES.md section 11) ----------
+
+RAYENS_HAND = "2S 2C 2D 5H 5D 5S 6D 7D 8D QS KS AS 9S JH 9C"              # his game of 2026-12-21
+
+
+def _rayens_table(hand):
+    state, p = _with_joker_meld(hand, "run", "10H JK QH KH")
+    state.table += [TableMeld(97, 2, "set", parse("KH KC KS")), TableMeld(99, 2, "run", parse("10S JS QS"))]
+    state.latest_opening = 100
+    return state, p
+
+
+def test_going_out_with_a_card_in_the_jokers_place():
+    state, p = _rayens_table(RAYENS_HAND)
+    before = sum(map(len, state.hands)) + sum(len(m.cards) for m in state.table) + len(state.discard_pile)
+    move = next(m for m in state.legal_moves() if isinstance(m, Open))
+    state.apply(move)
+    assert len(state.hands[p]) == 1 and not state.hands[p][0].is_joker       # the joker never comes to the hand
+    assert sum(map(len, state.hands)) + sum(len(m.cards) for m in state.table) + len(state.discard_pile) == before
+    state.apply(Discard(state.hands[p][0]))
+    assert state.winner == p
+
+
+def test_the_exact_way_rayen_played_it():
+    state, p = _rayens_table(RAYENS_HAND)
+    c = {str(k): k for k in state.hands[p]}
+    melds = tuple(tuple(c[n] for n in names.split()) for names in ("2♠ 2♣ 2♦", "5♥ 5♦ 5♠", "6♦ 7♦ 8♦", "Q♠ K♠ A♠"))
+    state.apply(Open(melds, ((99, c["9♠"], True), (98, c["J♥"], JOKER_SPOT))))
+    assert [str(k) for k in state._meld(98).cards] == ["10♥", "J♥", "Q♥", "K♥"]
+    assert state.hands[p] == [c["9♣"]]
+
+
+def test_the_jokers_place_only_when_going_out_and_the_joker_never_helps():
+    state, p = _rayens_table(RAYENS_HAND.replace("9C", "9C 4C"))              # one card too many to finish
+    jack = Card(11, "H", 0)
+    assert "only be used to go out" in state.why_illegal(Open((), ((98, jack, JOKER_SPOT),)))
+    assert not any(isinstance(m, Open) for m in state.legal_moves())
+    # 5 5 needs the joker of the table to become a meld: that would be the joker helping
+    state, p = _rayens_table(RAYENS_HAND.replace("5S", "4C"))
+    assert not any(isinstance(m, Open) for m in state.legal_moves())

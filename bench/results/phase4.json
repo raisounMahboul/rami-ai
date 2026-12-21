@@ -1,0 +1,106 @@
+{
+ "gpu": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+ "samples": 8192,
+ "runs": 3,
+ "rows": [
+  {
+   "precision": "bf16",
+   "batch": 128,
+   "width": 64,
+   "params": 121554,
+   "samples_per_s": 4517.874545376182,
+   "stdev": 227.71654315039459,
+   "memory_mib": 113.92626953125
+  },
+  {
+   "precision": "bf16",
+   "batch": 256,
+   "width": 64,
+   "params": 121554,
+   "samples_per_s": 6701.323408745577,
+   "stdev": 94.50941487034191,
+   "memory_mib": 199.912109375
+  },
+  {
+   "precision": "bf16",
+   "batch": 512,
+   "width": 64,
+   "params": 121554,
+   "samples_per_s": 7604.657014168116,
+   "stdev": 189.3411001623172,
+   "memory_mib": 374.4287109375
+  },
+  {
+   "precision": "bf16",
+   "batch": 1024,
+   "width": 64,
+   "params": 121554,
+   "samples_per_s": 7000.928066698817,
+   "stdev": 1287.9477341689671,
+   "memory_mib": 716.0068359375
+  },
+  {
+   "precision": "bf16",
+   "batch": 2048,
+   "width": 64,
+   "params": 121554,
+   "samples_per_s": 7712.507286368766,
+   "stdev": 628.8696629930314,
+   "memory_mib": 1398.38720703125
+  },
+  {
+   "precision": "bf16",
+   "batch": 4096,
+   "width": 64,
+   "params": 121554,
+   "samples_per_s": 8120.385390894956,
+   "stdev": 288.9953054569489,
+   "memory_mib": 2765.5361328125
+  },
+  {
+   "precision": "fp32",
+   "batch": 512,
+   "width": 64,
+   "params": 121554,
+   "samples_per_s": 3977.166049275056,
+   "stdev": 74.8072425418196,
+   "memory_mib": 532.37451171875
+  },
+  {
+   "precision": "fp32",
+   "batch": 2048,
+   "width": 64,
+   "params": 121554,
+   "samples_per_s": 4126.766199272995,
+   "stdev": 71.36993045584732,
+   "memory_mib": 2012.61865234375
+  },
+  {
+   "precision": "bf16",
+   "batch": 512,
+   "width": 128,
+   "params": 405458,
+   "samples_per_s": 5306.180166066134,
+   "stdev": 171.27321886053193,
+   "memory_mib": 637.0419921875
+  },
+  {
+   "precision": "bf16",
+   "batch": 512,
+   "width": 256,
+   "params": 1464786,
+   "samples_per_s": 3031.09251482837,
+   "stdev": 37.5590586705414,
+   "memory_mib": 1203.25732421875
+  },
+  {
+   "precision": "cpu",
+   "batch": 512,
+   "width": 64,
+   "params": 121554,
+   "samples_per_s": 1029.4001921145016,
+   "stdev": 92.55397490605215,
+   "memory_mib": 59.91796875
+  }
+ ]
+}

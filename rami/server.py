@@ -1,0 +1,155 @@
+"""The web app's server: connects the page (web/) to the game table and the AI.
+
+    python -m rami.server [--model runs/run9/model_0350.pt] [--port 8000]
+
+POST /api/games                 new game            -> {id, view}
+GET  /api/games/{id}            the game now        -> {view}
+POST /api/games/{id}/act        my move             -> {view, events}
+POST /api/games/{id}/check      split into melds    -> {melds: [{cards, value}]}
+POST /api/games/{id}/places     where do cards fit? -> {add, melds}
+POST /api/games/{id}/ai       one AI move         -> {view, events}
+POST /api/games/{id}/next       next round          -> {view}
+
+Add ?watch=true to see the AIs' cards and their best throws too ("Show AI cards" on the page).
+The scores are saved in runs/games.json, so a game continues after a restart (the round is dealt again). It listens on this computer only (127.0.0.1).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import secrets
+import threading
+from collections import OrderedDict
+from pathlib import Path
+
+from fastapi import Body, FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
+
+from .table import BadRequest, Table
+
+MAX_GAMES = 100             # the oldest game is forgotten when there are more
+SAVE_FILE = Path(__file__).parent.parent / "runs" / "games.json"
+PAGE = Path(__file__).parent.parent / "web" / "dist"
+
+
+def create_app(make_ais, save_file: Path | None = None) -> FastAPI:
+    """`make_ais()` returns the 3 AI players of a new game (each game needs its own: they remember things)."""
+    # Every endpoint is `async def` on purpose: FastAPI runs those in the main thread, plain `def` ones in helper
+    # threads, where PyTorch 2.14 on Python 3.15 (Windows) crashed the whole server (LOG.md 2026-12-21).
+    app = FastAPI(title="Rami")
+    games: OrderedDict[str, tuple[Table, threading.Lock]] = OrderedDict()
+    games_lock = threading.Lock()
+    saves: dict[str, dict] = json.loads(save_file.read_text()) if save_file and save_file.exists() else {}
+    for game_id, saved in saves.items():
+        games[game_id] = (Table(make_ais(), saved=saved), threading.Lock())
+
+    def save(game_id: str, table: Table) -> None:
+        """Write the scores to disk, only when they changed (once per round)."""
+        with games_lock:
+            now = table.saved()
+            if save_file is None or saves.get(game_id) == now:
+                return
+            saves[game_id] = now
+            for old in [i for i, s in saves.items() if s is None or i not in games]:
+                del saves[old]
+            part = save_file.with_suffix(".part")           # never leave a half-written file
+            part.write_text(json.dumps(saves))
+            part.replace(save_file)
+
+    def find(game_id: str):
+        with games_lock:
+            if game_id not in games:
+                raise HTTPException(404, "this game no longer exists")
+            games.move_to_end(game_id)
+            return games[game_id]
+
+    def play(game_id: str, change, watch: bool = False) -> dict:
+        table, lock = find(game_id)
+        with lock:                                          # two clicks at once: one after the other
+            try:
+                events = change(table)
+            except BadRequest as problem:
+                raise HTTPException(400, str(problem)) from None
+            save(game_id, table)
+            return {"view": table.view(watch), "events": events or []}
+
+    @app.post("/api/games")
+    async def new_game() -> dict:
+        game_id, table = secrets.token_urlsafe(16), Table(make_ais())      # an id nobody can guess
+        with games_lock:
+            games[game_id] = (table, threading.Lock())
+            while len(games) > MAX_GAMES:
+                games.popitem(last=False)
+        save(game_id, table)
+        return {"id": game_id, "view": table.view()}
+
+    @app.get("/api/games/{game_id}")
+    async def look(game_id: str, watch: bool = False) -> dict:
+        return play(game_id, lambda table: None, watch)
+
+    @app.post("/api/games/{game_id}/act")
+    async def act(game_id: str, action: dict = Body(), watch: bool = False) -> dict:
+        return play(game_id, lambda table: table.act(action), watch)
+
+    def ask(game_id: str, question) -> dict:                # like play, but nothing changes
+        table, lock = find(game_id)
+        with lock:
+            try:
+                return question(table)
+            except BadRequest as problem:
+                raise HTTPException(400, str(problem)) from None
+
+    @app.post("/api/games/{game_id}/check")
+    async def check(game_id: str, cards: list = Body()) -> dict:
+        return ask(game_id, lambda table: {"melds": table.check(cards)})
+
+    @app.post("/api/games/{game_id}/places")
+    async def places(game_id: str, prepared: list = Body()) -> dict:
+        return ask(game_id, lambda table: table.places(prepared))
+
+    @app.post("/api/games/{game_id}/ai")
+    async def ai(game_id: str, watch: bool = False) -> dict:
+        return play(game_id, lambda table: table.ai_step(), watch)
+
+    @app.post("/api/games/{game_id}/next")
+    async def next_round(game_id: str, watch: bool = False) -> dict:
+        return play(game_id, lambda table: table.next_round(), watch)
+
+    if PAGE.exists():                                       # after `npm run build`; in development Vite serves it
+        app.mount("/", StaticFiles(directory=PAGE, html=True))
+    return app
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", default="runs/run9/model_0350.pt")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 inside the Docker box, so the box can be reached")
+    args = parser.parse_args()
+
+    import uvicorn
+    SAVE_FILE.parent.mkdir(exist_ok=True)
+    uvicorn.run(create_app(ai_maker(args.model), SAVE_FILE), host=args.host, port=args.port)
+
+
+def ai_maker(model_file: str):
+    """Returns make_ais: 3 AI players with Rayen's throwing rule (DECISIONS.md 2026-12-21), sharing one network."""
+    from .spare import SpareRule
+    if model_file.endswith(".onnx"):                        # the Docker box: no PyTorch
+        from .netplay import OnnxPlayer, open_session
+        base, network = OnnxPlayer, open_session(model_file)
+    else:
+        import torch
+
+        from .model import NetPlayer, load_player
+        torch.set_num_threads(2)
+        base, network = NetPlayer, load_player(model_file).model
+
+    class SparePlayer(SpareRule, base):
+        doubles = True
+
+    return lambda: [SparePlayer(network) for _ in range(3)]
+
+if __name__ == "__main__":
+    main()

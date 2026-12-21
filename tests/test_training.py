@@ -203,3 +203,12 @@ def test_take_discard_and_opening_hints():
     rows, _ = encode_moves(obs, legal)
     assert rows.shape == (len(legal), MOVE_DIM)
     assert ((rows[:, OLD_MOVE_DIM:] >= 0) & (rows[:, OLD_MOVE_DIM:] <= 1)).all()
+
+
+def test_patient_players_join_the_mix():
+    import random
+
+    from rami.train import _pick_opponent
+    rng = random.Random(0)
+    picks = [_pick_opponent(rng, [], (1, 0, 0, 1)) for _ in range(2000)]
+    assert set(picks) == {"heuristic", "patient"} and 900 < picks.count("patient") < 1100

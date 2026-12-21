@@ -109,6 +109,171 @@ intervals are nowhere near each other.
 Scores 47.1, 49.2, 49.4, 47.4 (each ± 3.1); wins 23-27%. Overlapping again: no seat advantage.
 999 rounds scored, 1 cut off.
 
+## Run 7: more training in bf16 (2026-12-21)
+
+From run 6 model 350, same opponents, 350 iterations, bf16, new training deals (runs 4-6 all started again from
+the same 33,600 deals; `--first-round` fixes that). Paired tests on 4,000 fresh deals (7200-11199):
+
+| Model | AI − heuristic (negative = AI better) |
+|---|---|
+| run 6, model 350 | −4.6 ± 1.3 |
+| run 7, model 350 | −4.4 ± 1.3 |
+
+More training alone changed nothing measurable. One training round got stuck (iteration 242, not scored): a rules
+gap still exists.
+
+### Why does the AI not open? (run 6, deals 12000-12799, seat 0 vs 3 heuristics)
+
+| Rounds where it never opened | AI: 347 of 800 | Heuristic: 392 of 800 |
+|---|---|---|
+| One card thrown earlier would have let it open | 5 % | 8 % |
+| Had 71+ points, but the bar was already higher | 14 % | 14 % |
+| Never got past 70 points | 86 % | 87 % |
+| Turns played (median) / best points (median) / bar at the end (median) | 7 / 50 / 85 | 7 / 50.5 / 85 |
+
+So it is mostly a race against the others, not bad throws (Claude's guess was wrong).
+
+## Run 8: points-to-open and live-card hints (2026-12-21)
+
+From run 6 model 350, 350 iterations, new training deals. 4,000 fresh deals (11200-15199), paired:
+
+| Model | Average points | AI − heuristic (negative = AI better) |
+|---|---|---|
+| run 8, model 350 | 43.1 | −4.8 ± 1.3 |
+| run 6, model 350 | 43.2 | −4.6 ± 1.3 |
+
+No measurable gain from the hints. Runs 6, 7 and 8 are all about 4.4 to 4.8 points better than the heuristic: a plateau.
+Run 8 on deals 0-999: never opened 43 % (heuristic 46 %), opened every time but one when it could (574 of 575).
+
+### Run 8 again, with the joker rule (2026-12-21): the new reference
+
+New rule: a card that could replace a joker on the table may not be thrown. Everything above used the old rule.
+4,000 fresh deals (18000-21999): run 8 43.5, heuristic 48.1, **AI − heuristic −4.5 ± 1.3** (old rule, other deals:
+−4.8 ± 1.3). Compare run 9 with this row, on the same deals.
+
+## Run 9: both joker rules + patient players at the tables (2026-12-21)
+
+From run 8 model 350, 350 iterations, new training deals (300000+). 50 % self-play tables; elsewhere each opponent is
+50 % heuristic, 50 % patient. 4,000 fresh deals (22000-25999), paired:
+
+| Opponents | run 9 | run 8 | run 9 - run 8 |
+|---|---|---|---|
+| 3 heuristics | 41.6 | 42.4 | −0.8 ± 1.3 |
+| 3 patient players | 41.9 | 42.8 | −0.9 ± 1.3 |
+
+Run 9 - heuristic on the same deals: **−5.3 ± 1.3** (41.6 vs 46.9). Both differences with run 8 favour run 9, but the
+intervals contain 0 and the two tests use the same deals: no proven gain. Next unused test deals: 26000+.
+Run 9 on 1,000 test rounds: never opened 41 % (heuristic 46 %), opens when it can 594 of 600, wins 28 %.
+
+## Rayen's throwing rule on top of run 9 (2026-12-21, no training)
+
+rami/spare.py: when run 9 wants to throw a card that waits for a meld but holds a spare card, it throws the spare card.
+It changed 1,080 of 3,446 throws (31 %). Paired, new deals each time (one stuck round not scored in the last test):
+
+| Player | against | opponents | deals | difference |
+|---|---|---|---|---|
+| spare rule | run 9 | 3 heuristics | 26000-29999 | −1.3 ± 1.2 |
+| spare rule | run 9 | 3 patient | 26000-29999 | −0.7 ± 1.1 (not proven) |
+| spare rule | run 9 | 3 heuristics | 30000-37999 | **−1.2 ± 0.8** |
+| spare rule + doubles | spare rule | 3 heuristics | 38000-45999 | **−1.0 ± 0.5** |
+
+Both parts help. Together about 2 points per round, but that sum was not measured in one test. Next unused deals: 46000+.
+
+## Run 10: corrected card hints (2026-12-21)
+
+From run 9 model 350, 350 iterations, training deals 400000+. "rule" = Rayen's throwing rule with doubles (rami/spare.py).
+Paired, deals 46000-53999 (patient: 46000-49999). 4 stuck training rounds, 8 skipped batches.
+
+| A | B | opponents | A - B |
+|---|---|---|---|
+| run 10 | run 9 | heuristics | **−1.7 ± 0.9** |
+| run 10 | run 9 + rule | heuristics | +1.2 ± 0.9 (B better) |
+| run 10 + rule | run 9 + rule | heuristics | −0.2 ± 0.7 (no clear difference) |
+| run 10 + rule | run 9 + rule | patient | −0.0 ± 1.0 (no clear difference) |
+
+Average scores (heuristics): run 9 41.2, run 10 39.4, run 9 + rule 38.2, run 10 + rule 38.0. Next unused deals: 54000+.
+
+## Run 11: more training with the corrected hints (2026-12-21)
+
+From run 10 model 350, 350 iterations, training deals 500000+. 4 stuck training rounds, 0 skipped batches.
+Paired, 7,999 rounds, deals 54000-61999, against 3 heuristics. "rule" = Rayen's throwing rule with doubles.
+
+| A | B | A - B |
+|---|---|---|
+| run 11 | run 10 | −0.2 ± 0.8 (no clear difference) |
+| run 11 | run 11 + rule | +0.8 ± 0.8 (B better, at the edge of the margin) |
+| run 10 | run 10 + rule | +1.6 ± 0.8 (B better) |
+| run 11 + rule | run 9 + rule | −0.1 ± 0.8 (no clear difference) |
+
+More of the same training did not make the AI stronger. The game keeps run 9 + rule. Next unused deals: 62000+.
+
+## The patient player (2026-12-21)
+
+Rayen's waiting rules (rami/patient.py), otherwise the heuristic. Seat 0 vs 3 heuristics, deals 16000-17999.
+`python -m rami.compare --model player:patient --rounds 2000 --start 16000`
+
+Patient 48.3, heuristic 47.9: **+0.4 ± 0.4** (slightly worse, at the edge of the margin).
+It could open in 959 rounds and waited in 125 of them (13 %), 2.1 turns on average. In those 125 rounds:
+
+| | Waiting | Opening at once (heuristic, same deals) |
+|---|---|---|
+| Won the round | 70 (56 %) | 54 (43 %) |
+| Average points (lower = better) | 7.0 | 0.9 |
+| Never opened | 12 | 0 |
+
+(The heuristic could open in all 125, and it always opens when it can.)
+Waiting wins more rounds but costs points: a win is worth −10, never opening costs +100.
+
+## Phase 3: CPU vs GPU, today's network (2026-12-21)
+
+121,170 parameters (card grids + hints), from zero, 96 rounds per iteration, seed 0, 10 iterations per run,
+iteration 1 = warm-up (not counted), 3 runs, CUDA synchronised, 16 games per worker.
+`python -m bench.bench_training --runs 3 --iterations 10 --devices cpu,cuda --games 16`
+
+| Learning on | Learning (samples/s) | Playing (decisions/s) | Playing time | Iteration |
+|---|---|---|---|---|
+| CPU | 772 ± 42 | 629 ± 8 | 3.4 s | 13.3 ± 0.6 s |
+| GPU | **3119 ± 151** | 782 ± 130 | 2.8 s | **5.2 ± 0.7 s** |
+| Speed-up | **4.0×** | (stays on the CPU) | | **2.6×** |
+
+Caveats: playing runs on the CPU in both cases, yet it was faster in GPU runs 1-2 (880, 832) and not in run 3
+(634); cause not tested. With equal playing time (3.4 s) the iteration speed-up would be ~2.3×.
+All CPU runs came first, then all GPU runs (not alternated).
+Prediction (Rayen): GPU much faster for learning, but not the whole iteration, because the engine stays on the CPU. Right.
+
+### How busy is the GPU while learning? (2026-12-21)
+
+997 decisions from 96 rounds, minibatch 512, 4 epochs, 5 updates per run, 3 runs, warm-up excluded.
+`python -m bench.bench_gpu_usage`
+
+| Part of one learning step | Time | Share |
+|---|---|---|
+| Prepare the batch (CPU) | 0.06 s | 6 % |
+| Copy it to the GPU | 0.08 s | 7 % |
+| Network + optimiser (GPU) | 0.93 s | 87 % |
+| **Total** | **1.07 ± 0.01 s** | |
+
+GPU busy 87 % (nvidia-smi), 36 W of the 37 W limit, peak memory 662 MiB of 6 GB.
+Claude's guess ("the GPU mostly waits for work") was wrong: feeding it is only ~13 %.
+"Busy" means at least one calculation was running, not that all cores were used.
+
+## Phase 4: mixed precision (2026-12-21)
+
+Learning step only, 997 decisions, minibatch 512, 4 epochs, 3 updates per run, 3 runs, formats taking turns,
+warm-up excluded. RTX 3050 (compute capability 8.6, bf16 supported). `python -m bench.bench_precision`
+
+| Format | One learning step | Speed-up |
+|---|---|---|
+| fp32 (before) | 1.102 ± 0.016 s | 1.00× |
+| tf32 | 1.070 ± 0.025 s | 1.03× (within noise) |
+| **bf16 autocast** | **0.596 ± 0.005 s** | **1.85×** |
+| bf16 + tf32 | 0.607 ± 0.010 s | 1.82× (tf32 adds nothing) |
+
+Accuracy with run 6's model, 507 decisions, bf16 vs fp32: move probability change 0.4 points on average
+(per decision, the most changed move), 7.2 points at worst; same best move in 499 of 507 (98.4 %).
+Not tested: whether an AI trained in bf16 becomes as strong as one trained in fp32 (comparison skipped, Rayen's call).
+bf16 is now the default on the GPU; `--precision fp32` brings the old behaviour back.
+
 ## Training speed: CPU vs GPU (2026-12-10)
 
 Setup: PPO + league, transformer (width 64, 2 layers, 4 heads, 114,626 parameters, history 128 moves),
@@ -203,7 +368,11 @@ Habits (diagnose, deals 0–999):
 | opens when it can | 100 % | 99 % (waited 8 times) | 100 % |
 | throws a card with partners | 40 % | 42 % | 35 % |
 
-Lessons: (1) the AI beats the heuristic by about 3.5–4.5 points per round, proven on 4,000 fresh deals;
+**Headline number (corrected 2026-12-21): all 5,200 fresh deals pooled, run 6 = −3.6 ± 1.1, run 5 = −2.7 ± 1.1.**
+The 4,000-deal test was run only because the 1,200-deal one was unclear, so quoting it alone (−4.4) flatters the AI.
+Pooled = average of the two tests weighted by number of deals.
+
+Lessons: (1) the AI beats the heuristic by about 3.6 points per round (pooled, 5,200 fresh deals);
 (2) the 1,200-deal test said "no difference" for run 5 because of deal luck (it lay ~1.5 margins away);
 use 4,000+ deals for verdicts; (3) the hints changed habits (takes the discard 14 %) and moved the score
 by ~0.9, which is not proven on its own.
@@ -272,7 +441,10 @@ Python object work → the Rust rewrite (DECISIONS.md: A then C).
 below ~48 (outside the ± margins).
 
 ## What did NOT help
-- 8 → 12 workers: +4% in the first run, -12% in the second.
+- Batches above 512: +7 % (second measurement) to +12 % (first) at 4096, for 7 times the memory.
+- `torch.compile`: refuses Python 3.15 (PyTorch 2.14.1).
+- tf32 on top of bf16: nothing.
+- 350 more training iterations of the same kind (run 11): no clear difference.- 8 → 12 workers: +4% in the first run, -12% in the second.
 - Running only on the performance cores: -34% at 8 workers.
 - Numba on its own: +6%, because the part it compiled was already small (see D).
 - Numba's disk cache (`cache=True`): crashed the process (access violation) when loading the

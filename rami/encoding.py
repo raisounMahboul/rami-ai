@@ -24,6 +24,7 @@ import numpy as np
 from .cards import SUITS, Card, hand_value
 from .engine import MOVE_TYPES, AddToMeld, Discard, DrawDiscard, Observation, Open, PutMeld, TakeJoker
 from .guide import MAX_WAIT, connectors, goes_out, leftovers
+from .hints import live_outs, meld_points, points_needed, waiting_cards
 from .players import _fits_meld, usefulness
 
 KINDS = 53                      # 52 normal cards (by rank and suit) + the joker
@@ -38,9 +39,13 @@ OLD_STATE_DIM = 3 * KINDS + 2 * MAX_PLAYERS + 2 + 2 + 1 + 2 + 1         # 175 (r
 OLD_MOVE_DIM = len(MOVE_TYPES) + 2 * KINDS + 1 + 3                      # 117 (runs 3-5)
 # 2026-12-12 (B + C): wait hints in the state, going-out / opening / take-discard hints on the moves.
 # New columns go at the END of each part, so older models load with zero weights on them (model.py).
-STATE_DIM = OLD_STATE_DIM + 4    # can open, best opening's leftovers, live joiners for them, turns waited
-MOVE_DIM = OLD_MOVE_DIM + 7      # goes out, this opening's leftovers, live joiners for them,
-                                 # take-discard: fits the table, partners in my hand, points, unseen copies
+# 2026-12-21 (run 8): opening hints from hints.py, two more columns at the end of each part.
+STATE_DIM = OLD_STATE_DIM + 6    # can open, best opening's leftovers, live joiners for them, turns waited,
+                                 # my meld points, points still missing to open
+MOVE_DIM = OLD_MOVE_DIM + 11     # goes out, this opening's leftovers, live joiners for them,
+                                 # take-discard: fits the table, partners in my hand, points, unseen copies,
+                                 # discard: meld points lost, live cards that would complete its combos,
+                                 # (run 10) the same without my finished melds, a double waiting for the same thing
 
 
 def kind_index(card: Card) -> int:
@@ -135,8 +140,17 @@ def encode_state(obs: Observation, moves: list = (), waited: int = 0, hints: lis
         np.array([unseen_counts(obs)[JOKER_INDEX] / 4], dtype=np.float32),
         np.array([bool(options), best_left / 14, min(best_live, 16) / 16, min(waited, MAX_WAIT) / MAX_WAIT],
                  dtype=np.float32),
+        np.array(_points_to_open(obs, moves), dtype=np.float32) / 100,
     ]
     return np.concatenate(parts)
+
+
+def _points_to_open(obs: Observation, moves: list) -> tuple[int, int]:
+    """(my best meld points, how many are missing to open); zeros once I have opened."""
+    if obs.opened[obs.player]:
+        return 0, 0
+    points = meld_points(obs, moves)[0]
+    return points, max(points_needed(obs) - points, 0)
 
 
 def encode_grid(obs: Observation) -> np.ndarray:
@@ -172,7 +186,10 @@ def encode_moves(obs: Observation, moves: list, hints: list | None = None) -> tu
     if hints is None:
         hints = open_hints(obs, moves, unseen)
     new_at = OLD_MOVE_DIM
+    lost = None if obs.opened[obs.player] else meld_points(obs, moves)[1]
     rows = np.zeros((len(moves), MOVE_DIM), dtype=np.float32)
+    thrown = [m.card for m in moves if isinstance(m, Discard)]
+    waiting = iter(waiting_cards(thrown, obs.hand, unseen) if thrown else ())
     move_card = np.full(len(moves), -1, dtype=np.int64)
     played_at = len(MOVE_TYPES)
     target_at = played_at + KINDS
@@ -200,7 +217,12 @@ def encode_moves(obs: Observation, moves: list, hints: list | None = None) -> tu
             rows[i, hints_at] = min(usefulness(move.card, obs.hand), 8) / 8
             rows[i, hints_at + 1] = hand_value(move.card) / 10
             rows[i, hints_at + 2] = unseen[kind_index(move.card)] / 2
-        if isinstance(move, DrawDiscard):                   # B: own columns, so old weights don't misread them
+            rows[i, new_at + 7] = min(lost[i], 40) / 40 if lost else 0
+            rows[i, new_at + 8] = min(live_outs(move.card, obs.hand, unseen), 8) / 8
+            live, double = next(waiting)
+            rows[i, new_at + 9] = min(live, 8) / 8
+            rows[i, new_at + 10] = double
+        if isinstance(move, DrawDiscard):                  # B: own columns, so old weights don't misread them
             card = played[0]
             rows[i, new_at + 3] = any(_fits_meld(card, list(cards), kind_) for _, _, kind_, cards in obs.table)
             rows[i, new_at + 4] = min(usefulness(card, obs.hand), 8) / 8

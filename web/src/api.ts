@@ -1,0 +1,139 @@
+// The words the page and the Python server use to talk to each other (rami/server.py, rami/table.py).
+
+export type CardId = string; // "7H0" = first 7 of hearts, "JK2" = a joker
+
+export interface PlayerView {
+  seat: number;
+  name: string;
+  total: number;
+  eliminated: boolean;
+  dealer: boolean;
+  cards: number;
+  opened: boolean;
+  hand?: CardId[]; // only with "Show AI cards"
+  throws?: { card: CardId; p: number | null; rule?: boolean }[]; // its best throws the last time it threw, the thrown card first
+}
+
+export interface MeldView {
+  id: number;
+  owner: number;
+  kind: "run" | "set";
+  cards: CardId[];
+}
+
+/** What I can do now. A text says why something is not allowed, null means it is allowed. */
+export interface Allowed {
+  draw_stock?: string | null;
+  draw_discard?: string | null;
+  meld?: boolean;
+  opened?: boolean;
+  go_out?: boolean; // before opening: my whole hand can leave this turn, with cards added to the table
+  discard?: Record<CardId, string | null>;
+  add?: Record<CardId, number[]>; // the melds where each card may be added
+  joker?: Record<CardId, number[]>; // the melds where it can take a joker's place (before opening: only to finish my hand)
+}
+
+/** One move of an AI: its best options, the chosen one first. Only sent when the round is over. */
+export interface Thought {
+  seat: number;
+  turn: number;
+  rule: "finish" | "waited" | "spare" | null; // a fixed rule decided, not the network
+  options: ThoughtOption[];
+  hand: CardId[]; // what it held when it chose
+}
+
+export interface ThoughtOption {
+  move: GameEvent["move"];
+  cards: CardId[];
+  p: number | null; // the probability the network gave to this move
+  facts: { meld_points_lost?: number; live_cards?: number; points?: number; cards_left?: number };
+}
+
+export interface GameView {
+  round: number;
+  phase: "draw" | "play" | "over";
+  current: number | null;
+  my_turn: boolean;
+  hand: CardId[];
+  players: PlayerView[];
+  stock: number;
+  discard_top: CardId | null;
+  table: MeldView[];
+  needed: number;
+  can: Allowed | null;
+  result: {
+    winner: number | null;
+    scores: (number | null)[];
+    hands: (CardId[] | null)[];
+    cancelled: boolean;
+    thoughts: Thought[];
+  } | null;
+  winners: number[] | null;
+}
+
+/** With some plus cards prepared: where my other cards fit, and how the melds look. */
+export interface Places {
+  add: Record<CardId, number[]>;
+  joker: Record<CardId, number[]>;
+  melds: Record<number, CardId[]>;
+}
+
+export interface GameEvent {
+  seat: number;
+  move: "DrawStock" | "DrawDiscard" | "Open" | "PutMeld" | "AddToMeld" | "TakeJoker" | "Discard";
+  cards: CardId[];
+}
+
+export type Action =
+  | { type: "draw_stock" }
+  | { type: "draw_discard" }
+  | { type: "discard"; card: CardId }
+  | { type: "open"; melds: CardId[][]; adds: { meld: number; card: CardId }[] }
+  | { type: "meld"; cards: CardId[] }
+  | { type: "add"; meld: number; card: CardId }
+  | { type: "take_joker"; meld: number; card: CardId };
+
+export interface Answer {
+  view: GameView;
+  events: GameEvent[];
+}
+
+export class ServerError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function call<T>(path: string, method: "GET" | "POST", body?: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/games${path}`, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ServerError("The game server is not answering.", 0);
+  }
+  if (response.ok) return response.json();
+  const detail = await response.json().then((d) => d.detail, () => null);
+  const text = typeof detail === "string" ? detail : "The game server is not answering.";
+  throw new ServerError(text, response.status);
+}
+
+/** "Show AI cards": ask the server for the AIs' hands too. */
+export const watching = { on: false };
+const watch = () => (watching.on ? "?watch=true" : "");
+
+export const api = {
+  create: () => call<{ id: string; view: GameView }>("", "POST"),
+  look: (id: string) => call<Answer>(`/${id}${watch()}`, "GET"),
+  act: (id: string, action: Action) => call<Answer>(`/${id}/act${watch()}`, "POST", action),
+  check: (id: string, cards: CardId[]) => call<{ melds: { cards: CardId[]; value: number }[] }>(`/${id}/check`, "POST", cards),
+  places: (id: string, adds: { meld: number; card: CardId }[]) => call<Places>(`/${id}/places`, "POST", adds),
+  ai: (id: string) => call<Answer>(`/${id}/ai${watch()}`, "POST"),
+  next: (id: string) => call<Answer>(`/${id}/next${watch()}`, "POST"),
+};

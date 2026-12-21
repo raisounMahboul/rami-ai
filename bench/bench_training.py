@@ -24,6 +24,7 @@ def one_run(device: str, games: int, iterations: int, run: int) -> list[dict]:
     shutil.rmtree(out, ignore_errors=True)
     subprocess.run([sys.executable, "-m", "rami.train", "--device", device, "--iterations", str(iterations),
                     "--games-per-worker", str(games), "--snapshot-every", "3",
+                    "--precision", "fp32",               # same format on both devices, as in BENCHMARKS.md
                     "--eval-every", "0", "--seed", "0", "--out", str(out)], check=True, stdout=subprocess.DEVNULL)
     rows = [json.loads(line) for line in (out / "log.jsonl").read_text().splitlines()]
     shutil.rmtree(out, ignore_errors=True)
