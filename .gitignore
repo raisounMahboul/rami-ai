@@ -10,3 +10,4 @@ runs/
 # web page: downloaded packages and the built page
 node_modules/
 web/dist/
+site/dist/

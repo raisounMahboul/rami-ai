@@ -1,6 +1,8 @@
+from rami.cards import SUITS
+from rami.encoding import unseen_counts
 from rami.engine import Discard
-from rami.hints import outside_melds
-from rami.spare import spare_flags
+from rami.hints import long_run_cards, outside_melds
+from rami.spare import spare_flags, useless_doubles, useless_doubles
 from tests.test_patient import _obs
 
 AI_1 = "7C 9C JC 3D 4H 9H QH 3S 4S 5S 5S 8S 10S QS AD"          # Rayen's examples, round 8 of 2026-12-21
@@ -36,6 +38,23 @@ def test_a_double_is_kept_when_it_waits_for_its_own_meld():
     discards = [Discard(c) for c in obs.hand]
     spare = {str(m.card) for m, s in zip(discards, spare_flags(obs, discards, doubles=True)) if s}
     assert spare == {"9♦", "K♣"}
+
+
+def test_a_useless_double_is_one_that_waits_twice_for_the_same_card():
+    # Rayen, hand 3 of the portfolio page: throw the second 7♥, keep the second 10♣ (it waits with 10♥)
+    obs = _obs("9S 2H 7H 7H 10H QH 4C 8C 9C 10C 10C QC 2D 7D 8D")
+    discards = [Discard(c) for c in obs.hand]
+    assert {str(m.card) for m, d in zip(discards, useless_doubles(obs, discards)) if d} == {"7♥"}
+
+
+def test_cards_for_a_run_of_four_are_found():
+    # Rayen, hand 2 of the portfolio page: J♥ fits 8♥ 9♥ 10♥ J♥, 3♦ and K♥ need two more cards for a run of 4
+    obs = _obs("AS 2S 5S 5H 8H 9H JH KH 4C 9C 3D 5D 9D 10D KD")
+    cards = list(obs.hand)
+    assert {str(c) for c, keep in zip(cards, long_run_cards(cards, cards, unseen_counts(obs))) if keep} == {"8♥", "9♥", "J♥"}
+    gone = unseen_counts(obs)
+    gone[SUITS.index("H") * 13 + 9] = 0                                         # both 10♥ are gone
+    assert not any(long_run_cards(cards, cards, gone))
 
 
 def test_the_new_hints_reach_the_network():

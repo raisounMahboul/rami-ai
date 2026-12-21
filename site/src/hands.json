@@ -1,0 +1,200 @@
+[
+ {
+  "deal": 900000,
+  "thrown": "9♦",
+  "cards": [
+   {
+    "card": "A♠",
+    "chance": 0.0
+   },
+   {
+    "card": "2♠",
+    "chance": 0.0
+   },
+   {
+    "card": "3♠",
+    "chance": 0.0
+   },
+   {
+    "card": "8♠",
+    "chance": 0.2448
+   },
+   {
+    "card": "K♠",
+    "chance": 0.088
+   },
+   {
+    "card": "A♥",
+    "chance": 0.0
+   },
+   {
+    "card": "2♥",
+    "chance": 0.0
+   },
+   {
+    "card": "4♥",
+    "chance": 0.0
+   },
+   {
+    "card": "J♥",
+    "chance": 0.0
+   },
+   {
+    "card": "3♣",
+    "chance": 0.0
+   },
+   {
+    "card": "5♣",
+    "chance": 0.0
+   },
+   {
+    "card": "J♣",
+    "chance": 0.0
+   },
+   {
+    "card": "A♦",
+    "chance": 0.0
+   },
+   {
+    "card": "5♦",
+    "chance": 0.0
+   },
+   {
+    "card": "9♦",
+    "chance": 0.6672
+   }
+  ]
+ },
+ {
+  "deal": 900002,
+  "thrown": "4♣",
+  "cards": [
+   {
+    "card": "A♠",
+    "chance": 0.0
+   },
+   {
+    "card": "2♠",
+    "chance": 0.0
+   },
+   {
+    "card": "5♠",
+    "chance": 0.0
+   },
+   {
+    "card": "5♥",
+    "chance": 0.0
+   },
+   {
+    "card": "8♥",
+    "chance": 0.2518
+   },
+   {
+    "card": "9♥",
+    "chance": 0.0
+   },
+   {
+    "card": "J♥",
+    "chance": 0.0
+   },
+   {
+    "card": "K♥",
+    "chance": 0.0
+   },
+   {
+    "card": "4♣",
+    "chance": 0.3372
+   },
+   {
+    "card": "9♣",
+    "chance": 0.0
+   },
+   {
+    "card": "3♦",
+    "chance": 0.2538
+   },
+   {
+    "card": "5♦",
+    "chance": 0.0
+   },
+   {
+    "card": "9♦",
+    "chance": 0.0
+   },
+   {
+    "card": "10♦",
+    "chance": 0.1572
+   },
+   {
+    "card": "K♦",
+    "chance": 0.0
+   }
+  ]
+ },
+ {
+  "deal": 900018,
+  "thrown": "7♥",
+  "cards": [
+   {
+    "card": "9♠",
+    "chance": 0.0
+   },
+   {
+    "card": "2♥",
+    "chance": 0.0
+   },
+   {
+    "card": "7♥",
+    "chance": 1.0
+   },
+   {
+    "card": "7♥",
+    "chance": 1.0
+   },
+   {
+    "card": "10♥",
+    "chance": 0.0
+   },
+   {
+    "card": "Q♥",
+    "chance": 0.0
+   },
+   {
+    "card": "4♣",
+    "chance": 0.0
+   },
+   {
+    "card": "8♣",
+    "chance": 0.0
+   },
+   {
+    "card": "9♣",
+    "chance": 0.0
+   },
+   {
+    "card": "10♣",
+    "chance": 0.0
+   },
+   {
+    "card": "10♣",
+    "chance": 0.0
+   },
+   {
+    "card": "Q♣",
+    "chance": 0.0
+   },
+   {
+    "card": "2♦",
+    "chance": 0.0
+   },
+   {
+    "card": "7♦",
+    "chance": 0.0
+   },
+   {
+    "card": "8♦",
+    "chance": 0.0
+   }
+  ]
+ }
+]

@@ -147,7 +147,8 @@ def ai_maker(model_file: str):
         base, network = NetPlayer, load_player(model_file).model
 
     class SparePlayer(SpareRule, base):
-        doubles = True
+        doubles = doubles_first = True
+        whole_hand = "always"
 
     return lambda: [SparePlayer(network) for _ in range(3)]
 

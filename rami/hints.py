@@ -57,6 +57,21 @@ def live_outs(card: Card, hand, unseen) -> int:
     return int(sum(unseen[SUITS.index(s) * 13 + r - 1] for r, s in needed - held))
 
 
+def long_run_cards(cards: list, hand, unseen) -> list[bool]:
+    """Per card: is it needed for a run of 4 that misses at most one card, and that card is still in the game?
+    Finishing takes 14 cards in melds, e.g. 4+4+3+3, so four melds of 3 are not enough (Rayen, 2026-12-21).
+    A second identical card is not needed. Jokers in the hand are not counted."""
+    held = Counter((c.rank, c.suit) for c in hand if not c.is_joker)
+    needed = set()
+    for suit in SUITS:
+        for low in range(1, 12):                            # A 2 3 4 ... J Q K A
+            run = [(_rank(p), suit) for p in range(low, low + 4)]
+            missing = [k for k in run if not held[k]]
+            if len(missing) <= 1 and all(unseen[SUITS.index(suit) * 13 + r - 1] > 0 for r, _ in missing):
+                needed.update(run)
+    return [held[(c.rank, c.suit)] == 1 and (c.rank, c.suit) in needed for c in cards]
+
+
 def _positions(rank: int) -> tuple:
     return (1, 14) if rank == 1 else (rank,)                # the Ace is before the 2 and after the King
 

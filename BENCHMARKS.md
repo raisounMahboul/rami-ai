@@ -207,6 +207,31 @@ Paired, 7,999 rounds, deals 54000-61999, against 3 heuristics. "rule" = Rayen's 
 
 More of the same training did not make the AI stronger. The game keeps run 9 + rule. Next unused deals: 62000+.
 
+## "Double first" (2026-12-21, no training)
+
+Rayen's change to his throwing rule: a useless double (7♥ 7♥ with 7♦) is always thrown before anything else, also when the
+network prefers a lonely card. It changes 76 of 300 opening throws. Paired, 7,999 rounds, deals 62000-69999, 3 heuristics:
+run 9 + rule + double first 39.0, run 9 + rule 39.2: **−0.1 ± 0.4** (no clear difference). Next unused deals: 70000+.
+## "Long melds" (2026-12-21, no training)
+
+Rayen's idea: finishing takes 14 cards in melds, so 4+4+3+3 or 5+3+3+3; four melds of 3 (or 6+3+3) are only 12. Rule: a card
+one card away from a run of 4 is kept while nobody has opened. It changes 11 throws in 120 rounds. Paired, 7,999 rounds,
+deals 70000-77999, 3 heuristics: with 38.6, without 38.4: **+0.2 ± 0.3** (no clear difference).
+The same rule until the AI itself has opened, 7,998 rounds, deals 78000-85999: with 39.7, without 38.9: **+0.8 ± 0.5 (worse)**.
+Not in the game. The rule looks at one card and only at runs, not at the whole hand.
+
+**The whole-hand version** (`rami/shape.py`, `+hands`): before each throw, count how many cards the whole hand misses to finish
+(4+4+3+3, 5+3+3+3, 5+5+4; a plus card needs no meld) and throw a card that keeps this number lowest; the network chooses
+between equal throws. It changes 32 of 909 throws in 120 rounds. Paired, 7,999 rounds, deals 86000-93999, 3 heuristics:
+points 38.9 against 39.2, **-0.3 ± 0.4** (no clear difference); rounds won 31.4 % against 30.5 %, **+1.0 ± 0.5 points of %** (better).
+Not tested against other AIs.
+
+**What is the training worth?** (Rayen's question: why train, if rules correct the AI?) 2,400 deals, 94000-96399, seat 0 against
+3 heuristics: rules only (the heuristic) 45.5 points, 25.5 % won; the network alone 42.1, 26.3 %; the network with Rayen's rules
+39.2, 30.8 %. Network - heuristic: **-3.4 ± 1.7** points, wins +0.8 ± 2.0 (no clear difference). Rules added to the network:
+**-2.9 ± 1.5** points, wins **+4.5 ± 1.7**. The rules changed 5,855 of the 17,599 throws the network chose (33 %).
+Not tested: the heuristic with Rayen's rules and no network. Next unused deals: 96400+.
+
 ## The patient player (2026-12-21)
 
 Rayen's waiting rules (rami/patient.py), otherwise the heuristic. Seat 0 vs 3 heuristics, deals 16000-17999.
@@ -449,3 +474,16 @@ below ~48 (outside the ± margins).
 - Numba on its own: +6%, because the part it compiled was already small (see D).
 - Numba's disk cache (`cache=True`): crashed the process (access violation) when loading the
   recursive functions. Turned off; each process compiles once (~3 s) in the warm-up.
+
+## One hand, played on (2026-12-21, `bench/play_on.py`)
+
+The three hands of the portfolio page: the first throw is forced, then run 9 with Rayen's rules plays on against 3 heuristics.
+4,000 deals of the other cards, the same ones for every throw. Average points of the dealer, difference to the AI's throw:
+
+| Hand | Throws |
+|---|---|
+| 900000 | 9♦ 63.4; 8♠ 63.5 (+0.1 ± 1.1); K♠ 62.2 (-1.1 ± 1.3) |
+| 900002 | 4♣ 39.9; 3♦ 40.1 (+0.2 ± 1.0); 8♥ 41.4 (+1.5 ± 1.2); J♥ 46.2 (+6.4 ± 1.4) |
+| 900018 | 7♥ 41.4; 4♣ 41.4 (0.0 ± 1.0); 10♣ 47.4 (+6.0 ± 1.4); 8♦ 47.5 (+6.2 ± 1.3) |
+
+The network alone wanted 8♦ (47 %) and 10♣ (36 %) in the last hand; Rayen had said 7♥, then 4♣, and never 10♣.

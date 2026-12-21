@@ -16,7 +16,7 @@ const VERBS: Record<string, string> = {
 const RULES = {
   finish: "Fixed rule: it always finishes when it can.",
   waited: "Fixed rule: after waiting 3 turns, it must open.",
-  spare: "Your rule changed this throw: a card that waits for nothing goes first.",
+  spare: "Your rule changed this throw: a useless double goes first, then the card that keeps the whole hand closest to finishing.",
 };
 
 /** After the round: what each AI was thinking, move by move. */

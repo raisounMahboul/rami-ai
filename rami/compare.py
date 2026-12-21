@@ -9,7 +9,10 @@ Usage:  python -m rami.compare --model runs/run3/model_0200.pt --rounds 1000 --w
         python -m rami.compare --model runs/run8/model_0350.pt --baseline runs/run6/model_0350.pt
                                --opponents runs/run6/model_0350.pt          (new AI against its older self)
 A player is a model file, or player:<name> (player:heuristic, player:patient, player:heuristic+), spare:<model file>
-(the AI with Rayen's throwing rule, rami/spare.py), or spare+doubles:<model file>.
+(the AI with Rayen's throwing rule, rami/spare.py), spare+doubles:<model file>,
+or spare+doubles+first:<model file> (a useless double is always thrown first);
+add +long to also keep cards for runs of 4 or more until somebody opens, +longer until it opens itself;
++hand: throw what keeps the whole hand closest to finishing (shape.py) until it opens itself, +hands: always.
 """
 
 from __future__ import annotations
@@ -28,10 +31,13 @@ def make_player(spec: str):
     if spec == "player:patient":
         from .patient import PatientPlayer
         return PatientPlayer()
-    if spec.startswith(("spare:", "spare+doubles:")):
+    if spec.startswith(("spare:", "spare+doubles:", "spare+doubles+first:", "spare+doubles+first+long:",
+                        "spare+doubles+first+longer:", "spare+doubles+first+hand:", "spare+doubles+first+hands:")):
         from .spare import load_spare
         kind, path = spec.split(":", 1)
-        return load_spare(path, doubles="doubles" in kind)
+        return load_spare(path, doubles="doubles" in kind, doubles_first="first" in kind,
+                          long_melds="me" if "longer" in kind else "anyone" if "long" in kind else "",
+                          whole_hand="always" if "hands" in kind else "me" if "hand" in kind else "")
     if spec.startswith("player:"):
         from .players import PLAYERS
         return PLAYERS[spec.split(":", 1)[1]]()
@@ -87,6 +93,9 @@ def main() -> None:
     print(f"{a_name:{width}} {statistics.mean(a for a, _ in pairs):6.1f}")
     print(f"{b_name:{width}} {statistics.mean(b for _, b in pairs):6.1f}")
     print(f"{a_name} - {b_name}: {mean:+.1f} ± {ci:.1f}  (negative = {a_name} better)")
+    wins = [(a < 0) - (b < 0) for a, b in pairs]           # only the winner of a round has a score below 0
+    print(f"rounds won: {statistics.mean(a < 0 for a, _ in pairs):.1%} and {statistics.mean(b < 0 for _, b in pairs):.1%}, "
+          f"difference {100 * statistics.mean(wins):+.1f} ± {196 * statistics.stdev(wins) / math.sqrt(n):.1f} points of %")
     verdict = (f"{a_name} is better" if mean + ci < 0 else f"{b_name} is better" if mean - ci > 0
                else "no clear difference (the interval contains 0)")
     print(f"verdict: {verdict}")
