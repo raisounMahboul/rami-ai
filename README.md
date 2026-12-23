@@ -41,7 +41,7 @@ brought a proven gain, with no training.
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph laptop["My laptop: training"]
     engine["Game engine<br/>12 processes, processor"] -->|"rounds played"| learn["PyTorch learns (PPO)<br/>graphics card, 16-bit"]
     learn -->|"better network"| engine

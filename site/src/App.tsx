@@ -41,6 +41,9 @@ export function App() {
       <footer>
         <h2>Who did what</h2>
         <p>I wrote the rules, made the decisions, and found the mistakes by playing. Claude wrote most of the code.</p>
+        <p>
+          <a href="https://github.com/raisounMahboul/rami-ai">See the code on GitHub</a>
+        </p>
         <p className="tools">Python, PyTorch, CUDA, ONNX, FastAPI, React, TypeScript, Docker, GitHub Actions</p>
       </footer>
     </>
