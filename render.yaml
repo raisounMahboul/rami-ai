@@ -11,6 +11,12 @@ services:
     envVars:
       - key: PORT
         value: 8000 # the port of the Dockerfile
+      - key: PORTFOLIO_URL # the only other page that may ask the assistant
+        value: https://rami-ai.onrender.com
+      - key: CLOUDFLARE_ACCOUNT_ID # sync: false = typed in on Render's page, never written here
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
 
   # The portfolio page: only files, never sleeps.
   - type: web

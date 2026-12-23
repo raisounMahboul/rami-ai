@@ -99,6 +99,18 @@ section > p + h2 { margin-top: 72px; }
 .story dl div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 6px 32px; padding: 20px 0; border-bottom: 1px solid var(--rule); }
 .story dt { font-weight: 600; font-size: 1.08rem; line-height: 1.35; }
 .story dd { margin: 0; color: var(--ink-soft); max-width: 60ch; }
+.chat { max-width: 760px; margin-top: 24px; padding: clamp(16px, 2.5vw, 28px); border-radius: 16px; background: var(--felt); color: var(--on-felt); }
+.turn { display: grid; gap: 8px; margin-bottom: 22px; }
+.question { justify-self: end; max-width: 85%; padding: 8px 14px; border-radius: 12px; background: var(--felt-deep); overflow-wrap: anywhere; }
+.answer { max-width: 60ch; font-size: 1.08rem; white-space: pre-line; overflow-wrap: anywhere; }
+.waiting, .problem { color: var(--on-felt-soft); }
+.ideas { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.ideas button { padding: 8px 14px; border: 1px solid var(--felt-line); border-radius: 8px; background: none; }
+.ideas button:hover { border-color: var(--brass); }
+.chat form { display: flex; gap: 8px; }
+.chat input { flex: 1; min-width: 0; padding: 12px 14px; border: 0; border-radius: 10px; background: var(--card); color: #1d2422; font: inherit; }
+.chat form button { padding: 12px 22px; border: 0; border-radius: 10px; background: var(--brass); color: #2a1f06; font-weight: 600; }
+.chat form button:disabled { opacity: 0.6; cursor: default; }
 footer { padding-bottom: 72px; }
 .tools { font-size: 0.95rem; }
 

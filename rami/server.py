@@ -9,6 +9,7 @@ POST /api/games/{id}/check      split into melds    -> {melds: [{cards, value}]}
 POST /api/games/{id}/places     where do cards fit? -> {add, melds}
 POST /api/games/{id}/ai       one AI move         -> {view, events}
 POST /api/games/{id}/next       next round          -> {view}
+POST /api/ask                   the portfolio page's assistant (rami/assistant.py) -> {answer}
 
 Add ?watch=true to see the AIs' cards and their best throws too ("Show AI cards" on the page).
 The scores are saved in runs/games.json, so a game continues after a restart (the round is dealt again). It listens on this computer only (127.0.0.1).
@@ -17,27 +18,35 @@ The scores are saved in runs/games.json, so a game continues after a restart (th
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
+import os
 import secrets
 import threading
 from collections import OrderedDict
 from pathlib import Path
 
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from .assistant import Assistant, AssistantError, clean
 from .table import BadRequest, Table
 
 MAX_GAMES = 100             # the oldest game is forgotten when there are more
 SAVE_FILE = Path(__file__).parent.parent / "runs" / "games.json"
 PAGE = Path(__file__).parent.parent / "web" / "dist"
+KEY_FILE = Path(__file__).parent.parent / ".env"        # only on our own computer; Git ignores it
 
 
-def create_app(make_ais, save_file: Path | None = None) -> FastAPI:
+def create_app(make_ais, save_file: Path | None = None, assistant: Assistant | None = None) -> FastAPI:
     """`make_ais()` returns the 3 AI players of a new game (each game needs its own: they remember things)."""
     # Every endpoint is `async def` on purpose: FastAPI runs those in the main thread, plain `def` ones in helper
     # threads, where PyTorch 2.14 on Python 3.15 (Windows) crashed the whole server (LOG.md 2026-12-21).
     app = FastAPI(title="Rami")
+    # The portfolio page has another address: browsers let it ask only if it is on this list.
+    app.add_middleware(CORSMiddleware, allow_methods=["POST"], allow_headers=["Content-Type"],
+                       allow_origins=os.environ.get("PORTFOLIO_URL", "http://127.0.0.1:5174 http://localhost:5174").split())
     games: OrderedDict[str, tuple[Table, threading.Lock]] = OrderedDict()
     games_lock = threading.Lock()
     saves: dict[str, dict] = json.loads(save_file.read_text()) if save_file and save_file.exists() else {}
@@ -116,6 +125,20 @@ def create_app(make_ais, save_file: Path | None = None) -> FastAPI:
     async def next_round(game_id: str, watch: bool = False) -> dict:
         return play(game_id, lambda table: table.next_round(), watch)
 
+    @app.post("/api/ask")
+    async def ask_assistant(request: Request, body: dict = Body()) -> dict:
+        try:
+            question, before = clean(body)
+            if assistant is None:
+                raise AssistantError("The assistant is not switched on yet.", 503)
+            # Behind Render the visitor's address is in this header. It can be faked, so the limit per day is the real guard.
+            forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+            assistant.count(forwarded or (request.client.host if request.client else "?"))
+            # In a helper thread, so that the games go on while Cloudflare thinks (no PyTorch in there).
+            return {"answer": await asyncio.to_thread(assistant.answer, question, before)}
+        except AssistantError as problem:
+            raise HTTPException(problem.status, str(problem)) from None
+
     if PAGE.exists():                                       # after `npm run build`; in development Vite serves it
         app.mount("/", StaticFiles(directory=PAGE, html=True))
     return app
@@ -130,7 +153,17 @@ def main() -> None:
 
     import uvicorn
     SAVE_FILE.parent.mkdir(exist_ok=True)
-    uvicorn.run(create_app(ai_maker(args.model), SAVE_FILE), host=args.host, port=args.port)
+    read_keys(KEY_FILE)
+    uvicorn.run(create_app(ai_maker(args.model), SAVE_FILE, Assistant.from_environment()), host=args.host, port=args.port)
+
+
+def read_keys(file: Path) -> None:
+    """Lines like NAME=value become environment variables. Online, Render sets them instead."""
+    if file.exists():
+        for line in file.read_text(encoding="utf-8-sig").splitlines():
+            name, equals, value = line.partition("=")
+            if equals and not name.lstrip().startswith("#"):
+                os.environ.setdefault(name.strip(), value.strip().strip("\"'"))
 
 
 def ai_maker(model_file: str):

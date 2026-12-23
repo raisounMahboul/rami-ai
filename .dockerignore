@@ -2,6 +2,7 @@
 *
 !requirements-app.txt
 !rami/*.py
+!rami/facts.md
 !web
 web/node_modules
 web/dist

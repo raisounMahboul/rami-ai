@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
+import { Ask } from "./Ask";
+import { GAME_URL } from "./config";
 import { Throw } from "./Throw";
-
-// Where the game runs. Phase 8 (hosting) sets VITE_GAME_URL; until then it is the server on this computer.
-const GAME_URL: string = import.meta.env.VITE_GAME_URL ?? "http://localhost:8000";
 
 export function App() {
   // The free game server sleeps when nobody plays and needs about a minute to wake up: wake it while the visitor reads.
@@ -20,6 +19,7 @@ export function App() {
           <a href="#play">Play</a>
           <a href="#numbers">Numbers</a>
           <a href="#story">Story</a>
+          <a href="#ask">Ask</a>
         </nav>
         <div className="intro" id="top">
           <h1>I taught an AI my family’s card game.</h1>
@@ -35,6 +35,7 @@ export function App() {
         <Play />
         <Numbers />
         <Story />
+        <Ask />
       </main>
 
       <footer>

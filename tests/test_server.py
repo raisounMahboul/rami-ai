@@ -65,4 +65,4 @@ def test_the_ai_always_runs_in_the_main_thread():
     from rami.server import create_app
     # PyTorch in a helper thread crashes the server (LOG.md 2026-12-21); FastAPI uses one for plain `def` endpoints
     api = [r for r in create_app(lambda: []).routes if getattr(r, "path", "").startswith("/api/")]
-    assert len(api) == 7 and all(inspect.iscoroutinefunction(r.endpoint) for r in api)
+    assert len(api) == 8 and all(inspect.iscoroutinefunction(r.endpoint) for r in api)
