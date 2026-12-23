@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 300" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <title id="t">Learning got 7.4 times faster</title>
+  <desc id="d">Decisions the AI learns from per second: processor 1,029; graphics card in 32-bit 3,977; graphics card in 16-bit 7,605.</desc>
+  <rect width="860" height="300" rx="12" fill="#f3f6f7"/>
+  <text x="32" y="46" font-size="24" font-weight="700" fill="#16262a">Learning got 7.4 times faster</text>
+  <text x="32" y="72" font-size="15" fill="#4d6066">Decisions learned per second on my laptop, average of 3 runs</text>
+  <g font-size="16" fill="#16262a">
+    <text x="32" y="126">Processor</text>
+    <text x="32" y="184">Graphics card, 32-bit</text>
+    <text x="32" y="242">Graphics card, 16-bit</text>
+  </g>
+  <!-- 460 px = 7,605 -->
+  <g fill="#17463f">
+    <path d="M220 104h58.2a4 4 0 0 1 4 4v24a4 4 0 0 1 -4 4H220z"/>
+    <path d="M220 162h236.6a4 4 0 0 1 4 4v24a4 4 0 0 1 -4 4H220z"/>
+    <path d="M220 220h456a4 4 0 0 1 4 4v24a4 4 0 0 1 -4 4H220z"/>
+  </g>
+  <path d="M220 94v168" stroke="#4d6066"/>
+  <g font-size="16" font-weight="600" fill="#16262a">
+    <text x="292" y="126">1,029 <tspan font-weight="400" fill="#4d6066">± 93</tspan></text>
+    <text x="470" y="184">3,977 <tspan font-weight="400" fill="#4d6066">± 75</tspan></text>
+    <text x="690" y="242">7,605 <tspan font-weight="400" fill="#4d6066">± 189</tspan></text>
+  </g>
+</svg>

@@ -282,6 +282,17 @@ GPU busy 87 % (nvidia-smi), 36 W of the 37 W limit, peak memory 662 MiB of 6 GB.
 Claude's guess ("the GPU mostly waits for work") was wrong: feeding it is only ~13 %.
 "Busy" means at least one calculation was running, not that all cores were used.
 
+## The chart in the README: learning speed on three setups (2026-12-21)
+
+`python -m bench.bench_batches`, 8,192 decisions, minibatch 512, same network (121,554 parameters), 3 runs, warm-up excluded.
+All rows, also bigger batches and networks: `bench/results/phase4.json`.
+
+| Setup | Decisions learned per second | Speed-up |
+|---|---|---|
+| Processor | 1,029 ± 93 | 1.0x |
+| Graphics card, fp32 | 3,977 ± 75 | 3.9x |
+| Graphics card, bf16 | 7,605 ± 189 | 7.4x |
+
 ## Phase 4: mixed precision (2026-12-21)
 
 Learning step only, 997 decisions, minibatch 512, 4 epochs, 3 updates per run, 3 runs, formats taking turns,
@@ -469,7 +480,8 @@ below ~48 (outside the ± margins).
 - Batches above 512: +7 % (second measurement) to +12 % (first) at 4096, for 7 times the memory.
 - `torch.compile`: refuses Python 3.15 (PyTorch 2.14.1).
 - tf32 on top of bf16: nothing.
-- 350 more training iterations of the same kind (run 11): no clear difference.- 8 → 12 workers: +4% in the first run, -12% in the second.
+- 350 more training iterations of the same kind (run 11): no clear difference.
+- 8 → 12 workers: +4% in the first run, -12% in the second.
 - Running only on the performance cores: -34% at 8 workers.
 - Numba on its own: +6%, because the part it compiled was already small (see D).
 - Numba's disk cache (`cache=True`): crashed the process (access violation) when loading the
