@@ -67,6 +67,13 @@ header button { margin-left: auto; }
 .message.problem { color: #ffc2b8; }
 .message.problem::first-letter { text-transform: uppercase; }
 .hand { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 14px; min-height: 104px; }
+.hand > span { position: relative; display: flex; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.hand > .away { opacity: 0.3; }
+.hand > .drop-before::before, .hand > .drop-after::after { content: ""; position: absolute; top: 0; bottom: 0; width: 4px; border-radius: 2px; background: var(--brass); }
+.hand > .drop-before::before { left: -5px; }
+.hand > .drop-after::after { right: -5px; }
+.flying { position: fixed; top: 0; left: 0; z-index: 5; pointer-events: none; }
+.flying .card { transform: translate(-50%, -75%) scale(1.12); transition: none; box-shadow: 0 6px 16px rgb(0 0 0 / 0.5); }
 .hand .card { transition: transform 0.12s; }
 .hand .card.new { box-shadow: 0 0 0 3px var(--brass); }
 .hand .card.selected { transform: translateY(-12px); box-shadow: 0 0 0 3px #7fc7ff; }

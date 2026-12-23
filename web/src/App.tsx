@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { api, ServerError, watching, type Action, type Answer, type CardId, type GameView, type MeldView, type Places } from "./api";
 import { Card } from "./Card";
+import { Hand } from "./Hand";
 import { Chance, Thoughts } from "./Thoughts";
 import { describe, keepOrder, label, moveCard, sortCards } from "./cards";
 import { storage } from "./storage";
@@ -404,18 +405,7 @@ export function App() {
           </div>
         )}
 
-        <div className="hand">
-          {hand.map((c) => (
-            <Card
-              key={c}
-              id={c}
-              selected={selected.includes(c)}
-              isNew={c === fresh}
-              onClick={() => toggle(c)}
-              onDropCard={(moved) => setOrder((o) => moveCard(o, moved, c))}
-            />
-          ))}
-        </div>
+        <Hand cards={hand} selected={selected} fresh={fresh} onTap={toggle} onMove={(card, to) => setOrder((o) => moveCard(o, card, to))} />
 
         <div className="actions">
           <button disabled={!playing || !can?.meld || selected.length < 3} onClick={makeMeld}>

@@ -1,4 +1,3 @@
-import type { DragEvent } from "react";
 import type { CardId } from "./api";
 import { face } from "./cards";
 
@@ -9,10 +8,9 @@ interface Props {
   isNew?: boolean;
   title?: string;
   onClick?: () => void;
-  onDropCard?: (moved: CardId) => void; // makes the card movable
 }
 
-export function Card({ id, small, selected, isNew, title, onClick, onDropCard }: Props) {
+export function Card({ id, small, selected, isNew, title, onClick }: Props) {
   const f = face(id);
   const className = ["card", small && "small", f.red && "red", f.joker && "joker", selected && "selected", isNew && "new"]
     .filter(Boolean)
@@ -38,17 +36,8 @@ export function Card({ id, small, selected, isNew, title, onClick, onDropCard }:
       </span>
     );
   }
-  const drag = onDropCard && {
-    draggable: true,
-    onDragStart: (e: DragEvent) => e.dataTransfer.setData("text/plain", id),
-    onDragOver: (e: DragEvent) => e.preventDefault(),
-    onDrop: (e: DragEvent) => {
-      e.preventDefault();
-      onDropCard(e.dataTransfer.getData("text/plain"));
-    },
-  };
   return (
-    <button type="button" className={className} aria-label={f.name} aria-pressed={selected} title={title} onClick={onClick} {...drag}>
+    <button type="button" className={className} aria-label={f.name} aria-pressed={selected} title={title} onClick={onClick}>
       {content}
     </button>
   );
