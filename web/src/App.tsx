@@ -140,8 +140,10 @@ export function App() {
   const points = groups.reduce((sum, g) => sum + g.value, 0);
   const goingOut = prepared.size > 0 && view.hand.length - prepared.size === 1; // everything but the last card is prepared
 
-  const toggle = (card: CardId) =>
+  const toggle = (card: CardId) => {
     setSelected((s) => (s.includes(card) ? s.filter((c) => c !== card) : [...s, card]));
+    if (view.my_turn) setProblem(null); // the old message was about other cards (in an AI's turn it holds "Try again")
+  };
 
   const makeMeld = async () => {
     setBusy(true);
@@ -380,7 +382,7 @@ export function App() {
         {(groups.length > 0 || adds.length > 0) && (
           <div className="opening">
             {groups.map((g, i) => (
-              <button key={g.cards.join()} className="group" title="Take back" onClick={() => setGroups((all) => all.filter((_, j) => j !== i))}>
+              <button key={g.cards.join()} className="group" title="Take back" onClick={() => { setGroups((all) => all.filter((_, j) => j !== i)); setProblem(null); }}>
                 {g.cards.map((c) => (
                   <Card key={c} id={c} small />
                 ))}
@@ -427,6 +429,7 @@ export function App() {
             {one ? `Throw ${label(one)}` : "Throw a card"}
           </button>
           {throwProblem && playing && <span className="why">{throwProblem}</span>}
+          {one && playing && can?.refused?.[one] && <span className="why">On the table: {can.refused[one]}</span>}
           <span className="sort">
             Sort by
             <button className="quiet" onClick={() => setOrder((o) => sortCards(o, "suit"))}>

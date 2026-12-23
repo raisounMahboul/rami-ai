@@ -86,6 +86,10 @@
   and the 15th is discarded in the same turn. Example: every card fits a meld on the table → add 14, discard 1, win.
 - Before opening, a player may take the top discard card if it lets them go out this way.
 - Nobody may go out during their first turn of the round (the first lap around the table).
+  So, only on that first turn, a move (open, add, put down, take a joker) is refused if it would leave the player
+  with no card that may be thrown: only plus cards, cards that have a joker's place, and jokers. Examples:
+  7♣ 🃏 left in hand and 4♣ 5♣ 🃏 on the table; 5♣ 7♣ left in hand and 4♣ 🃏 🃏 on the table. The player keeps
+  the cards and tries another way (🃏 4♣ 5♣, then 7♣ can be thrown) or waits for the next turn.
 - A player may discard the card they just took from the discard pile.
 - Going out this way, a card may also take the place of a joker in a meld on the table (🃏 standing for J♥ → J♥).
   The joker is then out of the round: nobody gets it, and it may not be used to go out. Only when the player

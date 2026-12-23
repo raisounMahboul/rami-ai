@@ -31,6 +31,7 @@ export interface Allowed {
   discard?: Record<CardId, string | null>;
   add?: Record<CardId, number[]>; // the melds where each card may be added
   joker?: Record<CardId, number[]>; // the melds where it can take a joker's place (before opening: only to finish my hand)
+  refused?: Record<CardId, string>; // first round: why a card that fits on the table may not go there now
 }
 
 /** One move of an AI: its best options, the chosen one first. Only sent when the round is over. */

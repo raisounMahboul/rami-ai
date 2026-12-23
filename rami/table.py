@@ -12,8 +12,8 @@ from __future__ import annotations
 import random
 
 from .cards import JOKER, RANK_NAMES, Card
-from .engine import (DRAW, JOKER_SPOT, MOVE_TYPES, OVER, AddToMeld, Discard, DrawDiscard, DrawStock, GameState, IllegalMove,
-                     Open, PutMeld, TakeJoker, _accepts, _joker_places)
+from .engine import (DRAW, FINISH_RULE, JOKER_SPOT, MOVE_TYPES, OVER, STUCK_RULE, AddToMeld, Discard, DrawDiscard, DrawStock,
+                     GameState, IllegalMove, Open, PutMeld, TakeJoker, _accepts, _joker_places)
 from .explain import explain
 from .meldgen import kind, melds_with_values
 from .melds import check_meld
@@ -258,7 +258,22 @@ class Table:
                 "go_out": (not state.opened[state.current] and not state.discard_only
                            and bool(state._going_out_with_plus(hand))),
                 "discard": {card_id(c): state.why_illegal(Discard(c)) for c in hand},
-                "add": places["add"], "joker": places["joker"]}
+                "add": places["add"], "joker": places["joker"], "refused": self._refused()}
+
+    def _refused(self) -> dict:
+        """First round, after opening: why a card that fits on the table may not go there now (the page says it)."""
+        state, reasons = self.state, {}
+        if not state.opened[state.current] or not state._first_lap():
+            return reasons
+        for card in state.hands[state.current]:
+            for meld in state.table:
+                moves = [AddToMeld(meld.id, card, side) for side in (False, True)]
+                moves += [TakeJoker(meld.id, i, card) for i, c in enumerate(meld.cards) if c.is_joker]
+                for move in moves:
+                    problem = state.why_illegal(move) or ""
+                    if problem == FINISH_RULE or problem.startswith(STUCK_RULE):
+                        reasons.setdefault(card_id(card), problem)
+        return reasons
 
     # ----- from the page's words to an engine move -----
 

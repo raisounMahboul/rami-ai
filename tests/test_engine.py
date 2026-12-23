@@ -5,6 +5,7 @@ import pytest
 from rami.cards import Card, parse
 from rami.engine import (DRAW, OVER, PLAY, AddToMeld, Discard, DrawDiscard, DrawStock, GameState,
                          JOKER_SPOT, IllegalMove, Open, PutMeld, TableMeld, TakeJoker)
+from rami.meldgen import kind
 
 
 def play_random(state: GameState, moves: int, seed: int) -> None:
@@ -134,7 +135,7 @@ def test_no_going_out_on_the_first_lap():
     state.stock.append(Card(9, "C", 1))
     state.apply(DrawStock())
     assert state.legal_moves() and not any(isinstance(m, Open) for m in state.legal_moves())
-    with pytest.raises(IllegalMove, match="first turn"):
+    with pytest.raises(IllegalMove, match="first round"):
         state.apply(Open((tuple(parse("5H 6H 7H 8H")),)))
 
 
@@ -442,3 +443,106 @@ def test_the_jokers_place_only_when_going_out_and_the_joker_never_helps():
     # 5 5 needs the joker of the table to become a meld: that would be the joker helping
     state, p = _rayens_table(RAYENS_HAND.replace("5S", "4C"))
     assert not any(isinstance(m, Open) for m in state.legal_moves())
+
+
+# ---------- first round: a move that leaves nothing to throw is refused (Rayen, 2026-12-23) ----------
+
+LUCKY = "9H 9C 9S 5S 6S 7S 8S QS KS AS"
+
+
+def _lucky_hand(first_lap):
+    """4♣ 5♣ 7♣, two jokers and three ready melds, right after drawing."""
+    state = GameState(4, seed=1, dealer=0)
+    state.current, state.turn_number, state.discard_only = 1, 1 if first_lap else 5, False
+    state.hands[1] = parse("4C 5C 7C JK JK " + LUCKY)
+    return state
+
+
+def _open(state, *melds):
+    left, chosen = list(state.hands[1]), []
+    for meld in melds:
+        cards = []
+        for wanted in parse(meld):
+            card = next(c for c in left if kind(c) == kind(wanted))
+            left.remove(card)
+            cards.append(card)
+        chosen.append(tuple(cards))
+    return Open(tuple(chosen))
+
+
+THREE = ("9H 9C 9S", "5S 6S 7S 8S", "QS KS AS")
+
+
+def test_first_round_refuses_an_opening_that_traps_the_player():
+    state = _lucky_hand(first_lap=True)
+    move = _open(state, "4C 5C JK", *THREE)
+    reason = state.why_illegal(move)
+    assert "stuck" in reason and "7♣ is a plus card" in reason and "joker" in reason and "Take cards back" in reason
+    before = (list(state.hands[1]), len(state.table), list(state.opened), state.phase)
+    with pytest.raises(IllegalMove):
+        state.apply(move)
+    assert before == (list(state.hands[1]), len(state.table), list(state.opened), state.phase)
+    assert move not in state.legal_moves()
+
+
+def test_first_round_the_joker_before_the_4_is_fine():
+    state = _lucky_hand(first_lap=True)
+    state.apply(_open(state, "JK 4C 5C", *THREE))
+    seven = next(c for c in state.hands[1] if not c.is_joker)
+    state.apply(Discard(seven))
+    assert state.winner is None and [c.is_joker for c in state.hands[1]] == [True]
+
+
+def test_first_round_finishing_says_wait():
+    state = _lucky_hand(first_lap=True)
+    assert "can't finish in the first round" in state.why_illegal(_open(state, "4C 5C JK 7C", *THREE))
+
+
+def test_first_round_a_card_with_a_jokers_place_is_like_a_plus_card():
+    """4♣ Joker Joker on the table would leave 5♣ (the first joker) and 7♣ (plus): nothing to throw."""
+    state = _lucky_hand(first_lap=True)
+    move = _open(state, "4C JK JK", *THREE)
+    reason = state.why_illegal(move)
+    assert "5♣ has a joker's place and 7♣ is a plus card" in reason
+    assert move not in state.legal_moves()
+
+
+def _opened_with_two_jokers(first_lap):
+    state = _lucky_hand(first_lap=False)
+    state.apply(_open(state, "4C JK JK", *THREE))
+    state.turn_number = 1 if first_lap else 5
+    return state
+
+
+def test_first_round_refuses_the_swap_that_traps_the_player():
+    state = _opened_with_two_jokers(first_lap=True)
+    five = next(c for c in state.hands[1] if c.rank == 5)
+    swap = TakeJoker(state.table[0].id, 1, five)
+    assert "stuck" in state.why_illegal(swap) and "Take cards back" not in state.why_illegal(swap)
+
+
+def test_from_the_second_round_nothing_changes():
+    state = _lucky_hand(first_lap=False)
+    state.apply(_open(state, "4C JK JK", *THREE))
+    five, seven = sorted(state.hands[1], key=lambda c: c.rank)
+    state.apply(TakeJoker(state.table[0].id, 1, five))
+    state.apply(AddToMeld(state.table[0].id, seven))
+    state.apply(Discard(state.hands[1][0]))
+    assert state.winner == 1
+    state = _lucky_hand(first_lap=False)
+    assert state.why_illegal(_open(state, "4C 5C JK", *THREE)) is None
+
+
+def test_the_page_says_why_a_swap_is_refused_in_the_first_round():
+    from rami.players import RandomPlayer
+    from rami.table import Table
+
+    table = Table([RandomPlayer() for _ in range(3)], seed=1)
+    for first_lap in (True, False):
+        table.state = state = _opened_with_two_jokers(first_lap)
+        state.current, state.opened[0], state.hands[0] = 0, True, state.hands[1]
+        refused = table.view()["can"]["refused"]
+        if first_lap:
+            assert "stuck" in refused["5C0"] and "can't finish in the first round" in refused["7C0"]
+        else:
+            assert refused == {}

@@ -11,6 +11,7 @@ GameState holds everything, including hidden cards. Agents must only ever get
 
 from __future__ import annotations
 
+import copy
 import random
 from collections import Counter
 from dataclasses import dataclass
@@ -29,6 +30,8 @@ PLAY = "play"      # meld / add / take a joker, then discard
 OVER = "over"      # the round has ended
 
 JOKER_RULE = "joker rule: this card could replace a joker on the table"
+FINISH_RULE = "you can't finish in the first round. Wait for your next turn."
+STUCK_RULE = "you would be stuck"
 JOKER_SPOT = "joker"   # in Open.adds, instead of at_start: the card takes the place of a joker of that meld
 
 
@@ -176,7 +179,7 @@ class GameState:
         moves = []
         if not self.discard_only and not self.opened[self.current]:
             search = _meld_search(hand)
-            moves += [Open(o) for o in search.openings(self._needed(), self._first_lap())]
+            moves += [Open(o) for o in self._openings(search)]
             moves += self._going_out_with_plus(hand, search)
         elif not self.discard_only:
             moves += [PutMeld(m) for m in all_melds(hand) if self.is_legal(PutMeld(m))]
@@ -225,9 +228,11 @@ class GameState:
         problem = self.why_illegal(move)
         if problem:
             raise IllegalMove(f"{move}: {problem}")
-        hand = self.hands[self.current]
         self.history.append((self.current, MOVE_TYPES.index(type(move)), _visible_cards(move, self)))
+        self._carry_out(move)
 
+    def _carry_out(self, move) -> None:
+        hand = self.hands[self.current]
         if isinstance(move, DrawStock):
             if not self.stock:
                 self._reshuffle()
@@ -342,7 +347,11 @@ class GameState:
             search = _meld_search(cards)
             # The same searches that list the Open moves, so a legal draw always leads to an Open.
             # (Same hand order as after DrawDiscard, so legal_moves reuses both answers from the caches.)
-            answer = (next(search.openings(self._needed(), self._first_lap()), None) is not None
+            after = self
+            if self._first_lap():                    # look at the openings as they will be with the card in hand
+                after = self._copy()
+                after._carry_out(DrawDiscard())
+            answer = (next(after._openings(search), None) is not None
                       or bool(self._going_out_with_plus(cards, search)))
             self._lets_open_cache = (key, answer)
         return self._lets_open_cache[1]
@@ -366,7 +375,7 @@ class GameState:
             return False
         if not self.opened[self.current]:
             search = _meld_search(hand)
-            return (next(search.openings(self._needed(), self._first_lap()), None) is None
+            return (next(self._openings(search), None) is None
                     and not self._going_out_with_plus(hand, search))
         moves = [PutMeld(m) for m in all_melds(hand)]
         moves += [AddToMeld(m.id, c, s) for m in self.table for c in hand for s in (True, False)]
@@ -379,7 +388,7 @@ class GameState:
             return "that card is not in your hand"
         if len(hand) == 1:                       # going out: any last card, even a joker (RULES.md section 3)
             if self._first_lap():
-                return "nobody may go out on their first turn"
+                return FINISH_RULE
             return None   # going out with the whole hand needs no 71 (RULES.md section 11)
         if card.is_joker:
             return "jokers can never be discarded (except as your last card)"
@@ -415,7 +424,9 @@ class GameState:
         if not _in_hand(all_cards, self.hands[self.current]):
             return "those cards are not all in your hand (or a card is used twice)"
         if move.adds:
-            if len(self.hands[self.current]) - len(all_cards) != 1 or self._first_lap():
+            if len(self.hands[self.current]) - len(all_cards) == 1 and self._first_lap():
+                return FINISH_RULE
+            if len(self.hands[self.current]) - len(all_cards) != 1:
                 return "before opening, plus cards may only be used to go out with the whole hand"
             if self._simulate_adds(move.adds) is None:
                 return "a plus card does not fit where it is added"
@@ -434,7 +445,7 @@ class GameState:
         going_out = len(rest) == 1
         if sum(values) < self._needed() and not going_out:
             return f"your melds are worth {sum(values)}, you need {self._needed()} to open (or meld all but one card)"
-        return None
+        return self._why_trapped(move)
 
     def _why_illegal_put(self, move: PutMeld) -> str | None:
         cards = list(move.cards)
@@ -444,7 +455,8 @@ class GameState:
             return "not a valid run or set"
         if sum(c.is_joker for c in cards) > MAX_JOKERS_PER_MELD:
             return "too many jokers"
-        return self._why_bad_hand_after([c for c in self.hands[self.current] if c not in cards])
+        return (self._why_bad_hand_after([c for c in self.hands[self.current] if c not in cards])
+                or self._why_trapped(move))
 
     def _why_illegal_add(self, move: AddToMeld) -> str | None:
         meld = self._meld(move.meld_id)
@@ -456,7 +468,7 @@ class GameState:
             return "that card does not fit there"
         rest = list(self.hands[self.current])
         rest.remove(move.card)
-        return self._why_bad_hand_after(rest)
+        return self._why_bad_hand_after(rest) or self._why_trapped(move)
 
     def _why_illegal_take_joker(self, move: TakeJoker) -> str | None:
         meld = self._meld(move.meld_id)
@@ -472,16 +484,55 @@ class GameState:
             return "that card is not the one the joker stands for"
         rest = list(self.hands[self.current])
         rest.remove(move.card)
-        return self._why_bad_hand_after(rest + [meld.cards[move.index]])
+        return self._why_bad_hand_after(rest + [meld.cards[move.index]]) or self._why_trapped(move)
 
     def _why_bad_hand_after(self, rest: list[Card]) -> str | None:
         """After melding you must still be able to discard: keep one last card (any card, you go out with it)
         or a non-joker card. On the first lap keep 2 cards (you may not go out yet)."""
         if self._first_lap() and len(rest) < 2:
-            return "nobody may go out on their first turn"
+            return FINISH_RULE
         if len(rest) != 1 and not any(not c.is_joker for c in rest):
             return "you must keep a card you can discard"
         return None
+
+    # First round only (RULES.md section 11): nobody may finish yet, so a player could be left with cards that may not
+    # be thrown (7♣ and a joker, with 4♣ 5♣ Joker on the table). A move that does this is refused.
+
+    def _why_trapped(self, move) -> str | None:
+        """First round: would this (otherwise legal) move leave only cards that may not be thrown (plus cards, cards
+        with a joker's place, jokers), with no other way on? Tried on a copy."""
+        if not self._first_lap():
+            return None
+        after = self._copy()
+        after._carry_out(move)
+        hand = after.hands[after.current]
+        if (any(after._why_bad_discard(c) is None for c in hand)
+                or any(not isinstance(m, Discard) for m in after.legal_moves())):
+            return None
+        cards = [c for c in hand if not c.is_joker]
+        reasons = [f"{c} is a plus card" if after._addable(c) else f"{c} has a joker's place" for c in cards]
+        why = f"{' and '.join(reasons)}, so you can't throw {'it' if len(cards) == 1 else 'them'}"
+        joker = ", and a joker can't be thrown" if len(cards) < len(hand) else ""
+        again = "Take cards back and try another way." if isinstance(move, Open) else "Try another way."
+        return f"{STUCK_RULE}: {why}{joker}. {again}"
+
+    def _openings(self, search: MeldSearch):
+        """The openings the player may choose from (in the first round without those that trap them)."""
+        first_lap = self._first_lap()
+        for opening in search.openings(self._needed(), first_lap):
+            if not first_lap or self._why_trapped(Open(opening)) is None:
+                yield opening
+
+    def _copy(self) -> "GameState":
+        """A copy to try a move on: this game does not change."""
+        other = copy.copy(self)
+        other.hands = [list(h) for h in self.hands]
+        other.table = [TableMeld(m.id, m.owner, m.kind, list(m.cards)) for m in self.table]
+        other.discard_pile = list(self.discard_pile)
+        other.opened = list(self.opened)
+        other._lets_open_cache, other._no_move_cache = (None, False), (None, False)
+        other._addable_cache, other._plus_cache = (None, {}), (None, {})
+        return other
 
     # ----- helpers -----
 
