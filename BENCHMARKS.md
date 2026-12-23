@@ -510,3 +510,17 @@ A real host's processor may be slower than the laptop's.
 | 0.1 (Render free) | 0.09 s | 0.20 s | 8.2 s | 172 MB |
 | 0.5 | under 0.01 s | 0.01 s | 3.9 s | 203 MB |
 | 1 | under 0.01 s | 0.01 s | 0.8 s | 232 MB |
+
+## The three levels of the game (2026-12-23)
+
+The hand-written player sits in the person's seat, against three players of each level, on the same 1,342 new deals (99000+).
+Margins are 95 %. Not measured with people.
+
+| Level | Points of the person's seat | Rounds it wins | Points of each AI |
+|---|---|---|---|
+| Easy | 37.1 ± 2.7 | 35.6 % ± 2.6 % | 53.2 |
+| Medium | 48.9 ± 2.7 | 25.2 % ± 2.3 % | 46.2 |
+| Hard | 54.5 ± 2.6 | 17.9 % ± 2.1 % | 42.7 |
+
+Are the deals fair? Four equal players (the online AI at every seat), 2,158 rounds (deals 96400+): each seat goes down first in 25 %
+of the rounds. Somebody goes down in the first turn in 35 % of them.

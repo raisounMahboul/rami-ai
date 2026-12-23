@@ -19,6 +19,16 @@ rounds, and that runs on the processor. All measurements are in [BENCHMARKS.md](
 more. The lowest score wins. The hard part for an AI: it never sees the other hands, so the same table can need different moves.
 The full rules of my family's version are in [RULES.md](RULES.md).
 
+You choose who sits at the table with you:
+
+| Level | The three other players | Rounds won by a simple player in your seat |
+|---|---|---|
+| Easy | Hand-written rules, with a beginner's mistakes on purpose | 36 % |
+| Medium | Hand-written rules | 25 % |
+| Hard | The trained AI with my throwing rules | 18 % |
+
+Measured on the same 1,342 deals per level (± 2 to 3 %), with the hand-written player in your seat, not with people.
+
 ## Does it play well?
 
 The ruler is a player with fixed rules, written by hand. Points per round against three of them, on 2,400 deals the AI had never
@@ -28,7 +38,7 @@ seen (fewer is better):
 |---|---|---|
 | Hand-written rules only | 45.5 | 25.5 % |
 | The trained network only | 42.1 | 26.3 % |
-| **The network with my throwing rules (online)** | **39.2** | **30.8 %** |
+| **The network with my throwing rules (online, level Hard)** | **39.2** | **30.8 %** |
 
 - The network is 3.4 ± 1.7 points better than the hand-written player. My rules save another 2.9 ± 1.5 points.
 - With four equal players, each would win about 25 % of the rounds.
@@ -61,6 +71,8 @@ flowchart TB
 - **Network:** a small transformer reads the last moves, and a convolution sees the hand as a grid of suits and values. About 121,000
   parameters.
 - **Online:** the box plays with ONNX and does not need PyTorch. An AI move takes about 0.1 seconds on the free server.
+- **Fair play:** the server deals the cards and checks every move. The page on the visitor's device can be changed, so it never gets
+  the other hands during a round.
 - **Assistant:** the page can answer questions about the project. It only gets [one page of facts](rami/facts.md), and the key stays on
   the server.
 
@@ -72,6 +84,7 @@ flowchart TB
 | Over 100 tests missed a hole in the rules. | The code was right, my rule file was not. I found it in my first game against the AI. |
 | One model looked 5.4 points better. On new deals it was 1.0 ± 2.4. | Choose a model on one set of deals, judge it on another. |
 | Playing many games at once should have doubled the speed. It gave 1.1 times. | Measure first: the network was only 25 % of the playing time. |
+| A button for testing went online: every player could look at the AIs' cards. | Hiding a button is not enough, the server must refuse. Now only a tester game with a PIN shows them. |
 | The assistant printed its instructions when somebody asked for it. | A model can be tricked, so it must never know a secret. |
 
 More in [LOG.md](LOG.md). Every choice, with the other options and the reason, is in [DECISIONS.md](DECISIONS.md).
