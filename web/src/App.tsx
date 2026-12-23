@@ -9,10 +9,10 @@ import { storage } from "./storage";
 const AI_DELAY = 700; // ms between two AI moves, so you can follow them
 const SAVED = "rami-game";
 const WATCH = "rami-show-ai-cards";
-const LEVELS: { level: Level; name: string; who: string }[] = [
-  { level: "easy", name: "Easy", who: "They make beginner's mistakes" },
-  { level: "medium", name: "Medium", who: "They follow fixed rules" },
-  { level: "hard", name: "Hard", who: "The trained AI" },
+const LEVELS: { level: Level; name: string }[] = [
+  { level: "easy", name: "Easy" },
+  { level: "medium", name: "Medium" },
+  { level: "hard", name: "Hard" },
 ];
 watching.on = storage.get(WATCH) === "yes";
 
@@ -472,8 +472,7 @@ function ChooseLevel({ now, onChoose, onClose }: { now?: Level; onChoose: (level
         <h2 id="level-title">New game</h2>
         {LEVELS.map((l) => (
           <button key={l.level} className="level" autoFocus={l.level === (now ?? "easy")} onClick={() => onChoose(l.level)}>
-            <strong>{l.name}</strong>
-            {l.who}
+            {l.name}
           </button>
         ))}
         {onClose && (
