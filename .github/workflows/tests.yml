@@ -41,7 +41,7 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  # Builds the Docker box and plays a round in it. The real AI is never on GitHub, so an untrained one goes in.
+  # Builds the Docker box with the real AI and plays a round in it, before Render puts it online.
   box:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -50,10 +50,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-          cache: pip
-      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: python -m pip install -r requirements.txt
-      - run: python -m rami.export_onnx --untrained --out runs/run9/model_0350.onnx
+      - run: python -m pip install httpx
       - run: docker compose up -d --build
       - run: python tests/play_in_box.py http://localhost:8080
       - if: failure()

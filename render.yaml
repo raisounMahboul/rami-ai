@@ -1,0 +1,26 @@
+# Everything that runs online, for render.com (Blueprint). Both parts are on the free plan.
+services:
+  # The game: the Docker box. It sleeps after 15 minutes without visitors and forgets the scores.
+  - type: web
+    name: rami-game
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /
+    autoDeployTrigger: checksPass # only when the tests on GitHub are green
+    envVars:
+      - key: PORT
+        value: 8000 # the port of the Dockerfile
+
+  # The portfolio page: only files, never sleeps.
+  - type: web
+    name: rami-ai
+    runtime: static
+    buildCommand: cd site && npm ci && npm run build
+    staticPublishPath: site/dist
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_VERSION
+        value: 26.15.1
+      - key: VITE_GAME_URL
+        value: https://rami-game.onrender.com # change it if Render gives the game another address

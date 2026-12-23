@@ -1,10 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Throw } from "./Throw";
 
 // Where the game runs. Phase 8 (hosting) sets VITE_GAME_URL; until then it is the server on this computer.
 const GAME_URL: string = import.meta.env.VITE_GAME_URL ?? "http://localhost:8000";
 
 export function App() {
+  // The free game server sleeps when nobody plays and needs about a minute to wake up: wake it while the visitor reads.
+  useEffect(() => {
+    fetch(GAME_URL, { mode: "no-cors" }).catch(() => {});
+  }, []);
+
   return (
     <>
       <header className="top">
@@ -66,9 +71,9 @@ function Play() {
       ) : (
         <div className="table-closed">
           <button type="button" onClick={open} disabled={state === "checking"}>
-            {state === "checking" ? "Opening the table…" : "Sit down and play"}
+            {state === "checking" ? "Opening the table… this can take a minute" : "Sit down and play"}
           </button>
-          {state === "missing" && <p role="alert">The game server is not running right now. Start it, then try again.</p>}
+          {state === "missing" && <p role="alert">The game is not answering right now. Please try again in a minute.</p>}
         </div>
       )}
       <p className="aside">

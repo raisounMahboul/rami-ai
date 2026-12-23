@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import onnx
 import torch
 
 from .encoding import EVENT_DIM, GRID_CHANNELS, GRID_COLUMNS, HISTORY_LEN, MOVE_DIM, STATE_DIM
@@ -34,6 +35,18 @@ def export(model_file: str | None, onnx_file: str) -> None:
     with torch.no_grad():
         torch.onnx.export(network, example, onnx_file, input_names=INPUTS, output_names=["logits", "value"],
                           dynamic_shapes=shapes, dynamo=True, external_data=False)
+    remove_notes(onnx_file)
+
+
+def remove_notes(onnx_file: str) -> None:
+    """PyTorch writes notes for debugging into the file, with the folder names of this computer (and so the user's name).
+    Playing does not need them, and the file goes online."""
+    file = onnx.load(onnx_file)
+    graph = file.graph
+    for part in (file, graph, *graph.node, *graph.input, *graph.output, *graph.value_info, *graph.initializer):
+        del part.metadata_props[:]
+        part.doc_string = ""
+    onnx.save(file, onnx_file)
 
 
 def main() -> None:

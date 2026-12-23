@@ -4,8 +4,12 @@ __pycache__/
 .pytest_cache/
 .hypothesis/
 .vscode/
-# trained models and training logs (never commit model weights)
-runs/
+# trained models and training logs (never commit model weights),
+# except the small file that plays online: Render builds the game from GitHub (DECISIONS.md 2026-12-23)
+runs/*
+!runs/run9/
+runs/run9/*
+!runs/run9/model_0350.onnx
 *.pt
 # web page: downloaded packages and the built page
 node_modules/

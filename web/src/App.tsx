@@ -3,11 +3,12 @@ import { api, ServerError, watching, type Action, type Answer, type CardId, type
 import { Card } from "./Card";
 import { Chance, Thoughts } from "./Thoughts";
 import { describe, keepOrder, label, moveCard, sortCards } from "./cards";
+import { storage } from "./storage";
 
 const AI_DELAY = 700; // ms between two AI moves, so you can follow them
 const SAVED = "rami-game";
 const WATCH = "rami-show-ai-cards";
-watching.on = localStorage.getItem(WATCH) === "yes";
+watching.on = storage.get(WATCH) === "yes";
 
 interface Group {
   cards: CardId[];
@@ -51,7 +52,7 @@ export function App() {
     try {
       const game = await api.create();
       current.current = game.id;
-      localStorage.setItem(SAVED, game.id);
+      storage.set(SAVED, game.id);
       setGameId(game.id);
       setOrder([]);
       setLog([]);
@@ -66,7 +67,7 @@ export function App() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const saved = localStorage.getItem(SAVED);
+    const saved = storage.get(SAVED);
     if (!saved) {
       newGame();
       return;
@@ -91,6 +92,12 @@ export function App() {
         if (current.current === id) show(answer.view, answer.events);
       } catch (e) {
         if (current.current !== id) return;
+        if ((e as ServerError).status === 404) {
+          // The free host fell asleep or restarted, and forgot this game.
+          await newGame();
+          setProblem("The server restarted and lost the last game. Here is a new one.");
+          return;
+        }
         setProblem((e as Error).message);
         if ((e as ServerError).status !== 400) return;
         // Refused: maybe this page is out of date (the server restarted, or the game is open in another tab).
@@ -104,7 +111,7 @@ export function App() {
         setBusy(false);
       }
     },
-    [show],
+    [show, newGame],
   );
 
   // The AIs play one move at a time.
@@ -219,7 +226,7 @@ export function App() {
   const toggleWatch = async () => {
     watching.on = !watching.on;
     setWatch(watching.on);
-    localStorage.setItem(WATCH, watching.on ? "yes" : "no");
+    storage.set(WATCH, watching.on ? "yes" : "no");
     if (busy) return; // the answer that is coming already has (or leaves out) the cards
     try {
       const { view: fresh } = await api.look(gameId); // only the AIs' cards change: my prepared melds stay

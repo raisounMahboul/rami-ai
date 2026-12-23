@@ -487,3 +487,14 @@ The three hands of the portfolio page: the first throw is forced, then run 9 wit
 | 900018 | 7♥ 41.4; 4♣ 41.4 (0.0 ± 1.0); 10♣ 47.4 (+6.0 ± 1.4); 8♦ 47.5 (+6.2 ± 1.3) |
 
 The network alone wanted 8♦ (47 %) and 10♣ (36 %) in the last hand; Rayen had said 7♥, then 4♣, and never 10♣.
+
+## The game on a weak computer (2026-12-23)
+
+The Docker box on the laptop with limited power and 512 MB, whole rounds through the API; the test player only draws and throws.
+A real host's processor may be slower than the laptop's.
+
+| Processor | AI move, 1 player (median) | 3 players at once | Slowest (just after the start) | Memory at the end |
+|---|---|---|---|---|
+| 0.1 (Render free) | 0.09 s | 0.20 s | 8.2 s | 172 MB |
+| 0.5 | under 0.01 s | 0.01 s | 3.9 s | 203 MB |
+| 1 | under 0.01 s | 0.01 s | 0.8 s | 232 MB |
