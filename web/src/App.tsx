@@ -513,21 +513,23 @@ function ChooseLevel({ now, onChoose, onClose }: ChooseLevelProps) {
   }
   return (
     <div className="overlay" onKeyDown={(e) => e.key === "Escape" && onClose?.()}>
-      <div className="panel levels" role="dialog" aria-modal="true" aria-labelledby="level-title">
-        <h2 id="level-title">{pin ? "Tester game" : "New game"}</h2>
-        {LEVELS.map((l) => (
-          <button key={l.level} className="level" autoFocus={l.level === (now ?? "easy")} onClick={() => onChoose(l.level, pin)}>
-            {l.name}
-          </button>
-        ))}
+      <div className="choice" role="dialog" aria-modal="true" aria-labelledby="level-title">
+        <div className="panel levels">
+          <h2 id="level-title">{pin ? "Tester game" : "New game"}</h2>
+          {LEVELS.map((l) => (
+            <button key={l.level} className="level" autoFocus={l.level === (now ?? "easy")} onClick={() => onChoose(l.level, pin)}>
+              {l.name}
+            </button>
+          ))}
+          {onClose && (
+            <button className="quiet" onClick={onClose}>
+              Back to my game
+            </button>
+          )}
+        </div>
         {!pin && (
           <button className="quiet tester" onClick={() => setAsking(true)}>
             Tester
-          </button>
-        )}
-        {onClose && (
-          <button className="quiet" onClick={onClose}>
-            Back to my game
           </button>
         )}
       </div>
