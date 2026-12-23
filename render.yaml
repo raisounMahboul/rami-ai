@@ -8,6 +8,8 @@ services:
     region: frankfurt
     healthCheckPath: /
     autoDeployTrigger: checksPass # only when the tests on GitHub are green
+    buildFilter: # a restart ends all running games: only when something inside the box changes
+      paths: [rami/**, web/**, runs/**, Dockerfile, .dockerignore, requirements-app.txt]
     envVars:
       - key: PORT
         value: 8000 # the port of the Dockerfile

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { api, ServerError, watching, type Action, type Answer, type CardId, type GameView, type MeldView, type Places } from "./api";
+import { api, noAnswer, ServerError, watching, type Action, type Answer, type CardId, type GameView, type Level, type MeldView, type Places } from "./api";
 import { Card } from "./Card";
 import { Hand } from "./Hand";
 import { Chance, Thoughts } from "./Thoughts";
@@ -9,6 +9,11 @@ import { storage } from "./storage";
 const AI_DELAY = 700; // ms between two AI moves, so you can follow them
 const SAVED = "rami-game";
 const WATCH = "rami-show-ai-cards";
+const LEVELS: { level: Level; name: string; who: string }[] = [
+  { level: "easy", name: "Easy", who: "They make beginner's mistakes" },
+  { level: "medium", name: "Medium", who: "They follow fixed rules" },
+  { level: "hard", name: "Hard", who: "The trained AI" },
+];
 watching.on = storage.get(WATCH) === "yes";
 
 interface Group {
@@ -30,6 +35,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const [watch, setWatch] = useState(watching.on);
+  const [choosing, setChoosing] = useState(false); // the question which level to play
   const shown = useRef<GameView | null>(null); // the last view from the server
   const current = useRef<string | null>(null); // answers for an older game are ignored
 
@@ -49,9 +55,10 @@ export function App() {
     setProblem(null);
   }, []);
 
-  const newGame = useCallback(async () => {
+  const newGame = useCallback(async (level: Level) => {
+    setChoosing(false);
     try {
-      const game = await api.create();
+      const game = await api.create(level);
       current.current = game.id;
       storage.set(SAVED, game.id);
       setGameId(game.id);
@@ -63,14 +70,14 @@ export function App() {
     }
   }, [show]);
 
-  // On the first visit: continue the saved game, or start one.
+  // On the first visit: continue the saved game, or ask which level to play.
   const started = useRef(false);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     const saved = storage.get(SAVED);
     if (!saved) {
-      newGame();
+      setChoosing(true);
       return;
     }
     api.look(saved).then(
@@ -79,9 +86,9 @@ export function App() {
         setGameId(saved);
         show(answer.view);
       },
-      (e: ServerError) => (e.status === 404 ? newGame() : setProblem(e.message)),
+      (e: ServerError) => (e.status === 404 ? setChoosing(true) : setProblem(e.message)),
     );
-  }, [newGame, show]);
+  }, [show]);
 
   const send = useCallback(
     async (request: (id: string) => Promise<Answer>) => {
@@ -89,14 +96,26 @@ export function App() {
       if (!id) return;
       setBusy(true);
       try {
-        const answer = await request(id);
-        if (current.current === id) show(answer.view, answer.events);
+        for (let tries = 1; ; tries++) {
+          try {
+            const answer = await request(id);
+            if (current.current === id) show(answer.view, answer.events);
+            return;
+          } catch (e) {
+            if (!noAnswer(e) || tries === 4) throw e;
+            // Did the move arrive before the connection broke? Then show the game as it is now, else send it again.
+            if (current.current === id) setProblem("The connection is weak. Trying again…");
+            const now = await api.look(id);
+            if (current.current !== id) return;
+            if (!sameMoment(shown.current, now.view)) return show(now.view);
+          }
+        }
       } catch (e) {
         if (current.current !== id) return;
         if ((e as ServerError).status === 404) {
           // The free host fell asleep or restarted, and forgot this game.
-          await newGame();
-          setProblem("The server restarted and lost the last game. Here is a new one.");
+          await newGame(shown.current?.level ?? "hard");
+          setProblem("The game server restarted, so the last game is gone. Here is a new one.");
           return;
         }
         setProblem((e as Error).message);
@@ -125,11 +144,18 @@ export function App() {
   if (!view || !gameId) {
     return (
       <main className="loading">
-        <p>{problem ?? "Dealing the cards…"}</p>
-        {problem && <button onClick={() => location.reload()}>Try again</button>}
+        {!choosing && <p>{problem ?? "Dealing the cards…"}</p>}
+        {problem && !choosing && <button onClick={() => location.reload()}>Try again</button>}
+        {choosing && <ChooseLevel onChoose={newGame} />}
       </main>
     );
   }
+
+  // Several moves in a row stopped halfway: show the game as it is now.
+  const failed = (e: unknown) => {
+    setProblem((e as Error).message);
+    if (noAnswer(e) || (e as ServerError).status === 404) send(api.look);
+  };
 
   const can = view.can;
   const act = (action: Action) => send((id) => api.act(id, action));
@@ -161,7 +187,7 @@ export function App() {
         setProblem(null);
       }
     } catch (e) {
-      setProblem((e as Error).message);
+      failed(e);
     } finally {
       setBusy(false);
     }
@@ -198,7 +224,7 @@ export function App() {
         show(answer.view, answer.events);
       }
     } catch (e) {
-      setProblem((e as Error).message);
+      failed(e);
     } finally {
       setBusy(false);
     }
@@ -214,7 +240,7 @@ export function App() {
       setSelected([]);
       setProblem(null);
     } catch (e) {
-      setProblem((e as Error).message);
+      failed(e);
     } finally {
       setBusy(false);
     }
@@ -257,12 +283,12 @@ export function App() {
       <header>
         <h1>Rami Tunisien</h1>
         <span>
-          Round {view.round} · out at 701 points
+          {LEVELS.find((l) => l.level === view.level)?.name} · Round {view.round} · out at 701 points
         </span>
         <button className="quiet watch" aria-pressed={watch} onClick={toggleWatch}>
           {watch ? "Hide AI cards" : "Show AI cards"}
         </button>
-        <button className="quiet" onClick={() => confirm("Leave this game and start a new one?") && newGame()}>
+        <button className="quiet" onClick={() => setChoosing(true)}>
           New game
         </button>
       </header>
@@ -432,8 +458,31 @@ export function App() {
         </div>
       </section>
 
-      {view.result && <RoundEnd view={view} busy={busy} onNext={nextRound} onNew={newGame} />}
+      {view.result && !choosing && <RoundEnd view={view} busy={busy} onNext={nextRound} onNew={() => setChoosing(true)} />}
+      {choosing && <ChooseLevel now={view.level} onChoose={newGame} onClose={() => setChoosing(false)} />}
     </main>
+  );
+}
+
+/** A new game: how strong should the AIs be? Without `onClose` there is no game to go back to. */
+function ChooseLevel({ now, onChoose, onClose }: { now?: Level; onChoose: (level: Level) => void; onClose?: () => void }) {
+  return (
+    <div className="overlay" onKeyDown={(e) => e.key === "Escape" && onClose?.()}>
+      <div className="panel levels" role="dialog" aria-modal="true" aria-labelledby="level-title">
+        <h2 id="level-title">New game</h2>
+        {LEVELS.map((l) => (
+          <button key={l.level} className="level" autoFocus={l.level === (now ?? "easy")} onClick={() => onChoose(l.level)}>
+            <strong>{l.name}</strong>
+            {l.who}
+          </button>
+        ))}
+        {onClose && (
+          <button className="quiet" onClick={onClose}>
+            Back to my game
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 

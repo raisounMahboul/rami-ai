@@ -67,8 +67,8 @@ function Play() {
     <section id="play" className="play">
       <h2>Play a round against three of them</h2>
       <p>
-        You sit at a table with three copies of the AI. The lowest score wins. After each round you can look at what they were
-        thinking, card by card.
+        You sit at a table with three AI players. The lowest score wins. On Hard, they are copies of the trained AI, and after each round
+        you can look at what they were thinking, card by card.
       </p>
       {state === "open" ? (
         <iframe src={GAME_URL} title="Rami Tunisien against the AI" />

@@ -20,6 +20,7 @@ from .melds import check_meld
 
 LIMIT = 701                 # this many points = eliminated
 HUMAN = 0                   # the person's seat
+LEVELS = ("easy", "medium", "hard")     # who the AIs are: players.EasyPlayer, the heuristic, the trained AI
 _RANKS = {name: rank for rank, name in RANK_NAMES.items()}
 
 
@@ -45,10 +46,11 @@ def parse_card(text) -> Card:
 class Table:
     """Seat 0 is the person, the other seats are `ais` (Player objects, one per seat)."""
 
-    def __init__(self, ais: list, seed: int | None = None, saved: dict | None = None):
+    def __init__(self, ais: list, seed: int | None = None, saved: dict | None = None, level: str = "hard"):
         if not 1 <= len(ais) <= 3:
             raise ValueError("1 to 3 AI players")
         self.ais = dict(enumerate(ais, start=1))
+        self.level = level
         self.rng = random.Random(seed)
         self.totals = [0] * (len(ais) + 1)
         self.eliminated = [False] * (len(ais) + 1)
@@ -66,8 +68,9 @@ class Table:
         if self.winners is not None:
             return None
         if self.round_over:
-            return {"totals": self.totals[:], "round": self.round_number + 1, "dealer": self._next_active(self.dealer)}
-        return {"totals": self.totals[:], "round": self.round_number, "dealer": self.dealer}
+            return {"totals": self.totals[:], "round": self.round_number + 1, "dealer": self._next_active(self.dealer),
+                    "level": self.level}
+        return {"totals": self.totals[:], "round": self.round_number, "dealer": self.dealer, "level": self.level}
 
     # ----- what the page calls -----
 
@@ -156,6 +159,7 @@ class Table:
         my_turn = not self.round_over and self.current_seat == HUMAN
         view = {
             "round": self.round_number,
+            "level": self.level,
             "phase": "over" if self.round_over else obs.phase,
             "current": None if self.round_over else self.current_seat,
             "my_turn": my_turn,

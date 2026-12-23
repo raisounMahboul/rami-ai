@@ -33,7 +33,7 @@ def cloudflare(monkeypatch):
 
 
 def page(assistant):
-    return TestClient(create_app(lambda: [HeuristicPlayer() for _ in range(3)], assistant=assistant))
+    return TestClient(create_app(lambda level: [HeuristicPlayer() for _ in range(3)], assistant=assistant))
 
 
 def test_the_question_goes_out_with_the_facts_and_the_answer_comes_back(cloudflare):

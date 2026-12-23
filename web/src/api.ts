@@ -1,5 +1,6 @@
 // The words the page and the Python server use to talk to each other (rami/server.py, rami/table.py).
 
+export type Level = "easy" | "medium" | "hard";
 export type CardId = string; // "7H0" = first 7 of hearts, "JK2" = a joker
 
 export interface PlayerView {
@@ -52,6 +53,7 @@ export interface ThoughtOption {
 
 export interface GameView {
   round: number;
+  level: Level;
   phase: "draw" | "play" | "over";
   current: number | null;
   my_turn: boolean;
@@ -115,6 +117,7 @@ async function call<T>(path: string, method: "GET" | "POST", body?: unknown): Pr
       method,
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(70_000), // the free server needs up to a minute to wake up
     });
   } catch {
     throw new ServerError("The game server is not answering.", 0);
@@ -125,16 +128,32 @@ async function call<T>(path: string, method: "GET" | "POST", body?: unknown): Pr
   throw new ServerError(text, response.status);
 }
 
+/** No answer, or an answer from the host instead of the game (it is restarting): worth another try. */
+export const noAnswer = (e: unknown) => e instanceof ServerError && (e.status === 0 || e.status >= 500);
+
+/** Questions that change nothing may be asked again until there is an answer. */
+async function steady<T>(question: () => Promise<T>): Promise<T> {
+  const end = Date.now() + 60_000;
+  for (;;) {
+    try {
+      return await question();
+    } catch (e) {
+      if (!noAnswer(e) || Date.now() > end) throw e;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+}
+
 /** "Show AI cards": ask the server for the AIs' hands too. */
 export const watching = { on: false };
 const watch = () => (watching.on ? "?watch=true" : "");
 
 export const api = {
-  create: () => call<{ id: string; view: GameView }>("", "POST"),
-  look: (id: string) => call<Answer>(`/${id}${watch()}`, "GET"),
+  create: (level: Level) => steady(() => call<{ id: string; view: GameView }>("", "POST", { level })),
+  look: (id: string) => steady(() => call<Answer>(`/${id}${watch()}`, "GET")),
   act: (id: string, action: Action) => call<Answer>(`/${id}/act${watch()}`, "POST", action),
-  check: (id: string, cards: CardId[]) => call<{ melds: { cards: CardId[]; value: number }[] }>(`/${id}/check`, "POST", cards),
-  places: (id: string, adds: { meld: number; card: CardId }[]) => call<Places>(`/${id}/places`, "POST", adds),
+  check: (id: string, cards: CardId[]) => steady(() => call<{ melds: { cards: CardId[]; value: number }[] }>(`/${id}/check`, "POST", cards)),
+  places: (id: string, adds: { meld: number; card: CardId }[]) => steady(() => call<Places>(`/${id}/places`, "POST", adds)),
   ai: (id: string) => call<Answer>(`/${id}/ai${watch()}`, "POST"),
   next: (id: string) => call<Answer>(`/${id}/next${watch()}`, "POST"),
 };

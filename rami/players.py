@@ -93,6 +93,33 @@ class HeuristicPlayer(Player):
         return fits_table or usefulness(top, obs.hand) >= 2
 
 
+class EasyPlayer(HeuristicPlayer):
+    """The Easy level of the web app: the heuristic with the mistakes of a beginner.
+
+    - It often does not notice that it could go down for the first time.
+    - It often throws a card without thinking.
+    """
+
+    name = "easy"
+    overlooks = 0.6          # chance to miss an opening, each turn
+    careless = 0.4           # chance to throw any allowed card
+
+    def __init__(self) -> None:
+        self.rng = random.Random(0)
+
+    def start_round(self, seed: int) -> None:
+        self.rng = random.Random(seed)
+
+    def choose(self, obs: Observation, legal_moves: list):
+        discards = [m for m in legal_moves if isinstance(m, Discard)]
+        if discards and any(isinstance(m, Open) for m in legal_moves) and self.rng.random() < self.overlooks:
+            legal_moves = discards
+        move = super().choose(obs, legal_moves)
+        if isinstance(move, Discard) and len(obs.hand) > 1 and self.rng.random() < self.careless:
+            return self.rng.choice(discards)
+        return move
+
+
 class StrongHeuristicPlayer(HeuristicPlayer):
     """Heuristic+ (DECISIONS.md, 2026-12-12): the heuristic plus two habits of a careful player.
 
@@ -207,5 +234,5 @@ def _fits_meld(card: Card, cards: list, kind_: str) -> bool:
     return check_run([card] + cards) is not None or check_run(cards + [card]) is not None
 
 
-PLAYERS = {"random": RandomPlayer, "heuristic": HeuristicPlayer, "heuristic+": StrongHeuristicPlayer,
+PLAYERS = {"random": RandomPlayer, "easy": EasyPlayer, "heuristic": HeuristicPlayer, "heuristic+": StrongHeuristicPlayer,
            "h+dead": _DeadCardsOnly, "h+feed": _FeedOnly, "h+feed1": _FeedLight}

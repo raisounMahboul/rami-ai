@@ -9,7 +9,7 @@ from rami.players import HeuristicPlayer
 
 @pytest.fixture
 def client():
-    return TestClient(server.create_app(lambda: [HeuristicPlayer() for _ in range(3)]))
+    return TestClient(server.create_app(lambda level: [HeuristicPlayer() for _ in range(3)]))
 
 
 def test_play_until_a_round_is_over(client):
@@ -48,7 +48,7 @@ def test_games_are_separate_and_the_oldest_is_forgotten(client, monkeypatch):
 
 def test_scores_survive_a_restart(tmp_path):
     def start():
-        return TestClient(server.create_app(lambda: [HeuristicPlayer() for _ in range(3)], tmp_path / "games.json"))
+        return TestClient(server.create_app(lambda level: [HeuristicPlayer() for _ in range(3)], tmp_path / "games.json"))
 
     first = start()
     game_id = first.post("/api/games").json()["id"]
@@ -64,5 +64,18 @@ def test_the_ai_always_runs_in_the_main_thread():
 
     from rami.server import create_app
     # PyTorch in a helper thread crashes the server (LOG.md 2026-12-21); FastAPI uses one for plain `def` endpoints
-    api = [r for r in create_app(lambda: []).routes if getattr(r, "path", "").startswith("/api/")]
+    api = [r for r in create_app(lambda level: []).routes if getattr(r, "path", "").startswith("/api/")]
     assert len(api) == 8 and all(inspect.iscoroutinefunction(r.endpoint) for r in api)
+
+
+def test_levels(tmp_path):
+    asked, file = [], tmp_path / "games.json"
+    make = lambda level: asked.append(level) or [HeuristicPlayer() for _ in range(3)]
+    client = TestClient(server.create_app(make, file))
+    assert client.post("/api/games").json()["view"]["level"] == "hard"          # without a wish: the trained AI
+    easy = client.post("/api/games", json={"level": "easy"}).json()
+    assert easy["view"]["level"] == "easy" and asked == ["hard", "easy"]
+    for bad in ({"level": "god"}, {"level": ["easy"]}, {"level": None}):
+        assert client.post("/api/games", json=bad).status_code == 400
+    again = TestClient(server.create_app(make, file))                           # a restart keeps the level
+    assert again.get(f"/api/games/{easy['id']}").json()["view"]["level"] == "easy"

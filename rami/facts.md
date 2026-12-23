@@ -3,8 +3,8 @@
 ## The project
 - Name: an AI that plays Rami Tunisien, the Tunisian rummy card game. Made in December 2026.
 - Made by Rayen Rais, a software student, as a portfolio project.
-- What a visitor can do on the page: judge three real hands and compare with the AI, play a full game against three copies of the
-  AI, see the measurements, and read what went wrong.
+- What a visitor can do on the page: judge three real hands and compare with the AI, play a full game against three AI
+  players, see the measurements, and read what went wrong.
 - Everything runs online on Render's free plan. The game server sleeps after 15 minutes without visitors and needs about a
   minute to wake up.
 
@@ -19,6 +19,8 @@
 - Players make runs (same suit, in order) and sets (same value, different suits). Going down for the first time needs 71 points
   or more, and more than the last player who went down.
 - The lowest score wins. Winning a round gives -10 points, never going down costs 100. A player with 701 points is out.
+- Three levels: Easy (a hand-written player that makes beginner's mistakes on purpose), Medium (the hand-written player with fixed
+  rules) and Hard (the trained AI with Rayen's rules). Only Hard uses the neural network.
 
 ## How the AI learned
 - Method: reinforcement learning. The AI played hundreds of thousands of rounds and learned from the results (PPO, a policy
