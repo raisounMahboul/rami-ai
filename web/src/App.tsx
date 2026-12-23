@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { api, noAnswer, ServerError, watching, type Action, type Answer, type CardId, type GameView, type Level, type MeldView, type Places } from "./api";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { api, noAnswer, ServerError, type Action, type Answer, type CardId, type GameView, type Level, type MeldView, type Places } from "./api";
 import { Card } from "./Card";
 import { Hand } from "./Hand";
 import { Chance, Thoughts } from "./Thoughts";
@@ -8,13 +8,11 @@ import { storage } from "./storage";
 
 const AI_DELAY = 700; // ms between two AI moves, so you can follow them
 const SAVED = "rami-game";
-const WATCH = "rami-show-ai-cards";
 const LEVELS: { level: Level; name: string }[] = [
   { level: "easy", name: "Easy" },
   { level: "medium", name: "Medium" },
   { level: "hard", name: "Hard" },
 ];
-watching.on = storage.get(WATCH) === "yes";
 
 interface Group {
   cards: CardId[];
@@ -34,9 +32,9 @@ export function App() {
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [watch, setWatch] = useState(watching.on);
   const [choosing, setChoosing] = useState(false); // the question which level to play
   const shown = useRef<GameView | null>(null); // the last view from the server
+  const testerPin = useRef<string | undefined>(undefined); // only in memory: after a reload it is asked again
   const current = useRef<string | null>(null); // answers for an older game are ignored
 
   const show = useCallback((next: GameView, events: Answer["events"] = []) => {
@@ -55,10 +53,11 @@ export function App() {
     setProblem(null);
   }, []);
 
-  const newGame = useCallback(async (level: Level) => {
+  const newGame = useCallback(async (level: Level, pin?: string) => {
     setChoosing(false);
+    testerPin.current = pin;
     try {
-      const game = await api.create(level);
+      const game = await api.create(level, pin);
       current.current = game.id;
       storage.set(SAVED, game.id);
       setGameId(game.id);
@@ -114,7 +113,12 @@ export function App() {
         if (current.current !== id) return;
         if ((e as ServerError).status === 404) {
           // The free host fell asleep or restarted, and forgot this game.
-          await newGame(shown.current?.level ?? "hard");
+          const last = shown.current;
+          if (last?.tester && !testerPin.current) {
+            setProblem("The game server restarted, so the last game is gone.");
+            return setChoosing(true);
+          }
+          await newGame(last?.level ?? "hard", last?.tester ? testerPin.current : undefined);
           setProblem("The game server restarted, so the last game is gone. Here is a new one.");
           return;
         }
@@ -252,19 +256,6 @@ export function App() {
     prepareAdds(adds.filter((a, i) => i < at || a.meld !== adds[at]!.meld));
   };
 
-  const toggleWatch = async () => {
-    watching.on = !watching.on;
-    setWatch(watching.on);
-    storage.set(WATCH, watching.on ? "yes" : "no");
-    if (busy) return; // the answer that is coming already has (or leaves out) the cards
-    try {
-      const { view: fresh } = await api.look(gameId); // only the AIs' cards change: my prepared melds stay
-      setView((v) => (v ? { ...v, players: fresh.players } : v));
-    } catch (e) {
-      setProblem((e as Error).message);
-    }
-  };
-
   const nextRound = () =>
     send(async (id) => {
       const answer = await api.next(id);
@@ -283,11 +274,9 @@ export function App() {
       <header>
         <h1>Rami Tunisien</h1>
         <span>
+          {view.tester && "Tester · "}
           {LEVELS.find((l) => l.level === view.level)?.name} · Round {view.round} · out at 701 points
         </span>
-        <button className="quiet watch" aria-pressed={watch} onClick={toggleWatch}>
-          {watch ? "Hide AI cards" : "Show AI cards"}
-        </button>
         <button className="quiet" onClick={() => setChoosing(true)}>
           New game
         </button>
@@ -301,7 +290,7 @@ export function App() {
             <span className="facts">
               {p.eliminated ? "eliminated" : `${p.cards} ${p.cards === 1 ? "card" : "cards"} · ${p.opened ? "opened" : "not opened"}${p.dealer ? " · dealer" : ""}`}
             </span>
-            {watch && p.hand && (
+            {p.hand && (
               <div className="peek">
                 <span className="row" aria-label={`${p.name}'s cards`}>
                   {sortCards(p.hand, "suit").map((c) => (
@@ -464,17 +453,78 @@ export function App() {
   );
 }
 
-/** A new game: how strong should the AIs be? Without `onClose` there is no game to go back to. */
-function ChooseLevel({ now, onChoose, onClose }: { now?: Level; onChoose: (level: Level) => void; onClose?: () => void }) {
+interface ChooseLevelProps {
+  now?: Level;
+  onChoose: (level: Level, pin?: string) => void;
+  onClose?: () => void;
+}
+
+/** A new game: how strong should the AIs be? Without `onClose` there is no game to go back to.
+ *  "Tester" asks for the PIN first; the server checks it, here and again when the game starts. */
+function ChooseLevel({ now, onChoose, onClose }: ChooseLevelProps) {
+  const [asking, setAsking] = useState(false); // the PIN
+  const [typed, setTyped] = useState("");
+  const [pin, setPin] = useState<string | undefined>(undefined); // the right one
+  const [wrong, setWrong] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const enter = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setWrong(null);
+    try {
+      await api.tester(typed);
+      setPin(typed);
+      setAsking(false);
+    } catch (problem) {
+      setWrong((problem as Error).message);
+      setTyped("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (asking) {
+    return (
+      <div className="overlay">
+        <form className="panel levels" role="dialog" aria-modal="true" aria-labelledby="level-title" onSubmit={enter}>
+          <h2 id="level-title">Tester</h2>
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="PIN"
+            aria-label="PIN"
+            maxLength={20}
+            autoFocus
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+          />
+          {wrong && <p role="alert">{wrong}</p>}
+          <button className="main" disabled={busy || !typed}>
+            Enter
+          </button>
+          <button type="button" className="quiet" onClick={() => setAsking(false)}>
+            Back
+          </button>
+        </form>
+      </div>
+    );
+  }
   return (
     <div className="overlay" onKeyDown={(e) => e.key === "Escape" && onClose?.()}>
       <div className="panel levels" role="dialog" aria-modal="true" aria-labelledby="level-title">
-        <h2 id="level-title">New game</h2>
+        <h2 id="level-title">{pin ? "Tester game" : "New game"}</h2>
         {LEVELS.map((l) => (
-          <button key={l.level} className="level" autoFocus={l.level === (now ?? "easy")} onClick={() => onChoose(l.level)}>
+          <button key={l.level} className="level" autoFocus={l.level === (now ?? "easy")} onClick={() => onChoose(l.level, pin)}>
             {l.name}
           </button>
         ))}
+        {!pin && (
+          <button className="quiet tester" onClick={() => setAsking(true)}>
+            Tester
+          </button>
+        )}
         {onClose && (
           <button className="quiet" onClick={onClose}>
             Back to my game

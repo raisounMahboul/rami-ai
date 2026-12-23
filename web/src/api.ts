@@ -11,7 +11,7 @@ export interface PlayerView {
   dealer: boolean;
   cards: number;
   opened: boolean;
-  hand?: CardId[]; // only with "Show AI cards"
+  hand?: CardId[]; // only in a tester game
   throws?: { card: CardId; p: number | null; rule?: boolean }[]; // its best throws the last time it threw, the thrown card first
 }
 
@@ -54,6 +54,7 @@ export interface ThoughtOption {
 export interface GameView {
   round: number;
   level: Level;
+  tester: boolean; // started with the PIN: the AIs' cards are visible
   phase: "draw" | "play" | "over";
   current: number | null;
   my_turn: boolean;
@@ -113,7 +114,7 @@ export class ServerError extends Error {
 async function call<T>(path: string, method: "GET" | "POST", body?: unknown): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api/games${path}`, {
+    response = await fetch(`/api${path}`, {
       method,
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -144,16 +145,14 @@ async function steady<T>(question: () => Promise<T>): Promise<T> {
   }
 }
 
-/** "Show AI cards": ask the server for the AIs' hands too. */
-export const watching = { on: false };
-const watch = () => (watching.on ? "?watch=true" : "");
-
 export const api = {
-  create: (level: Level) => steady(() => call<{ id: string; view: GameView }>("", "POST", { level })),
-  look: (id: string) => steady(() => call<Answer>(`/${id}${watch()}`, "GET")),
-  act: (id: string, action: Action) => call<Answer>(`/${id}/act${watch()}`, "POST", action),
-  check: (id: string, cards: CardId[]) => steady(() => call<{ melds: { cards: CardId[]; value: number }[] }>(`/${id}/check`, "POST", cards)),
-  places: (id: string, adds: { meld: number; card: CardId }[]) => steady(() => call<Places>(`/${id}/places`, "POST", adds)),
-  ai: (id: string) => call<Answer>(`/${id}/ai${watch()}`, "POST"),
-  next: (id: string) => call<Answer>(`/${id}/next${watch()}`, "POST"),
+  create: (level: Level, pin?: string) => steady(() => call<{ id: string; view: GameView }>("/games", "POST", { level, pin })),
+  /** Throws "Wrong PIN" if it is wrong. */
+  tester: (pin: string) => steady(() => call<{ ok: true }>("/tester", "POST", { pin })),
+  look: (id: string) => steady(() => call<Answer>(`/games/${id}`, "GET")),
+  act: (id: string, action: Action) => call<Answer>(`/games/${id}/act`, "POST", action),
+  check: (id: string, cards: CardId[]) => steady(() => call<{ melds: { cards: CardId[]; value: number }[] }>(`/games/${id}/check`, "POST", cards)),
+  places: (id: string, adds: { meld: number; card: CardId }[]) => steady(() => call<Places>(`/games/${id}/places`, "POST", adds)),
+  ai: (id: string) => call<Answer>(`/games/${id}/ai`, "POST"),
+  next: (id: string) => call<Answer>(`/games/${id}/next`, "POST"),
 };

@@ -97,6 +97,9 @@ header button { margin-left: auto; }
 .panel h2 { margin: 0; font: 600 1.4rem Georgia, serif; }
 .levels { width: min(380px, 100%); justify-items: stretch; gap: 10px; }
 .level { padding: 14px 16px; border: 1px solid var(--felt-line); border-radius: 10px; background: var(--felt-deep); color: var(--text); font-size: 1.1rem; font-weight: 700; }
+.levels input { padding: 12px 16px; border: 1px solid var(--felt-line); border-radius: 10px; background: var(--felt-deep); color: var(--text); font: inherit; font-size: 1.1rem; text-align: center; }
+.levels p { margin: 0; text-align: center; }
+.tester { font-size: 0.85rem; }
 .level:hover { border-color: var(--brass); }
 .panel table { border-collapse: collapse; width: 100%; }
 .panel th, .panel td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--felt-line); font-variant-numeric: tabular-nums; }

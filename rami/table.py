@@ -46,11 +46,13 @@ def parse_card(text) -> Card:
 class Table:
     """Seat 0 is the person, the other seats are `ais` (Player objects, one per seat)."""
 
-    def __init__(self, ais: list, seed: int | None = None, saved: dict | None = None, level: str = "hard"):
+    def __init__(self, ais: list, seed: int | None = None, saved: dict | None = None, level: str = "hard",
+                 tester: bool = False):
         if not 1 <= len(ais) <= 3:
             raise ValueError("1 to 3 AI players")
         self.ais = dict(enumerate(ais, start=1))
         self.level = level
+        self.tester = tester                                # the AIs' cards are visible; fixed for the whole game
         self.rng = random.Random(seed)
         self.totals = [0] * (len(ais) + 1)
         self.eliminated = [False] * (len(ais) + 1)
@@ -69,8 +71,9 @@ class Table:
             return None
         if self.round_over:
             return {"totals": self.totals[:], "round": self.round_number + 1, "dealer": self._next_active(self.dealer),
-                    "level": self.level}
-        return {"totals": self.totals[:], "round": self.round_number, "dealer": self.dealer, "level": self.level}
+                    "level": self.level, "tester": self.tester}
+        return {"totals": self.totals[:], "round": self.round_number, "dealer": self.dealer, "level": self.level,
+                "tester": self.tester}
 
     # ----- what the page calls -----
 
@@ -151,15 +154,16 @@ class Table:
         self.dealer = self._next_active(self.dealer)
         self._start_round()
 
-    def view(self, watch: bool = False) -> dict:
-        """Everything the person may see, ready for JSON. watch: also the AIs' cards and their best throws
-        (the "Show AI cards" button; DECISIONS.md 2026-12-21)."""
+    def view(self) -> dict:
+        """Everything the person may see, ready for JSON. In a tester game also the AIs' cards and
+        their best throws (DECISIONS.md 2026-12-23)."""
         me = self.seats.index(HUMAN)
         obs = self.state.observe(me)
         my_turn = not self.round_over and self.current_seat == HUMAN
         view = {
             "round": self.round_number,
             "level": self.level,
+            "tester": self.tester,
             "phase": "over" if self.round_over else obs.phase,
             "current": None if self.round_over else self.current_seat,
             "my_turn": my_turn,
@@ -175,7 +179,7 @@ class Table:
             "result": self.result,
             "winners": self.winners,
         }
-        if watch:
+        if self.tester:
             for player in view["players"]:
                 seat = player["seat"]
                 if seat != HUMAN and seat in self.seats:

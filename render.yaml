@@ -19,6 +19,8 @@ services:
         sync: false
       - key: CLOUDFLARE_API_TOKEN
         sync: false
+      - key: TESTER_PIN # opens the tester game, where the AIs' cards are visible
+        sync: false
 
   # The portfolio page: only files, never sleeps.
   - type: web

@@ -33,12 +33,11 @@ def test_no_thought_without_a_choice_and_fixed_rules_are_named():
 
 def test_thoughts_stay_secret_until_the_round_is_over():
     network = RamiNet(width=16, heads=2, layers=1, grid_channels=4).eval()
-    t = Table([NetPlayer(network) for _ in range(3)], seed=0)
+    t = Table([NetPlayer(network) for _ in range(3)], seed=0, tester=True)
     throws_seen = 0
     while not t.round_over:
-        assert "thoughts" not in json.dumps(t.view()) and "throws" not in json.dumps(t.view())
-        assert all("hand" not in p for p in t.view()["players"])
-        for p in t.view(watch=True)["players"][1:]:                    # only when the person asks for it
+        assert "thoughts" not in json.dumps(t.view())
+        for p in t.view()["players"][1:]:                              # only in a tester game
             assert len(p["hand"]) == p["cards"] and len(p["throws"]) <= 3
             throws_seen += bool(p["throws"])
         if t.current_seat != HUMAN:
@@ -49,7 +48,7 @@ def test_thoughts_stay_secret_until_the_round_is_over():
             t.act({"type": "discard", "card": next(c for c, why in t.view()["can"]["discard"].items() if why is None)})
     thoughts = json.loads(json.dumps(t.view()))["result"]["thoughts"]
     assert {x["seat"] for x in thoughts} == {1, 2, 3} and throws_seen
-    assert "hand" not in t.view(watch=True)["players"][0]
+    assert "hand" not in t.view()["players"][0]
     for x in thoughts:
         chances = [o["p"] for o in x["options"] if o["p"] is not None]
         assert chances == sorted(chances, reverse=True) and sum(chances) <= 1.0001 and x["turn"] >= 1
